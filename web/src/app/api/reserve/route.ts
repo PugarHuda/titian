@@ -1,30 +1,37 @@
-// Opens an intent for a buyer. Either a SEP-24 deposit (token from the interactive flow)
-// or a direct web purchase (plain account). The buyer never needs to sign anything.
+// Opens an intent for a buyer who proved control of their account with SEP-10: either the
+// SEP-24 interactive token (carries the deposit id) or a plain SEP-10 token from the web app.
+// The buyer never pays fees; the anchor key relays.
 import { txRef, verifyJwt } from "@/lib/anchor";
-import { fail, isAccount, json, toStroops } from "@/lib/http";
-import { contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
+import { fail, json, toStroops } from "@/lib/http";
+import { cancel, contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
 
 export async function POST(req: Request) {
   const b = await req.json();
-  let recipient: string, ref: Buffer | undefined;
-  if (b.token) {
-    const t = verifyJwt<{ txid: string }>(b.token);
-    if (!t?.txid) return fail("session expired, start the deposit again from your wallet", 403);
-    recipient = t.sub;
-    ref = txRef(t.txid);
-  } else if (isAccount(b.account)) {
-    recipient = b.account;
-  } else return fail("enter a valid Stellar address (G...)");
+  const t = verifyJwt<{ txid?: string }>(b.token);
+  if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
+  const recipient = t.sub;
+  const ref = t.txid ? txRef(t.txid) : undefined;
 
   const amount = toStroops(b.amount);
   if (!amount || amount < 10_000_000n || amount > 500n * 10_000_000n) return fail("amount must be between 1 and 500 USDC");
   const tl = await hasUsdcTrustline(recipient);
   if (tl === "no-account") return fail("that Stellar account does not exist yet: fund it first (testnet: friendbot)");
   if (!tl) return fail("that account has no USDC trustline yet: add USDC in your wallet first");
-  // One open order per address: if there is one, continue it instead of opening another.
-  // (So someone opening an order "for" you only ever creates an order you can complete.)
+
+  // One open order per account. Expired ones are cleared; a live one is only resumed for the
+  // same deposit session (or the same signed-in web buyer), never handed to anyone else.
   const open = await openIntent(recipient);
-  if (open !== null) return json({ ...(await intentView(open)), resumed: true });
+  if (open !== null) {
+    const o = await intentView(open);
+    if (o.expires <= Date.now() / 1000) {
+      await cancel(open);
+    } else if ((ref ? ref.toString("hex") : null) === o.sep24Ref) {
+      return json({ ...o, resumed: true });
+    } else {
+      const until = new Date(o.expires * 1000).toISOString().slice(11, 16);
+      return fail(`this account already has an open order (#${open}) until ${until} UTC: finish it there or wait for it to expire`, 409);
+    }
+  }
   try {
     const { intentId, hash } = await reserve(recipient, Number(b.offerId), amount, ref);
     return json({ ...(await intentView(intentId)), hash });

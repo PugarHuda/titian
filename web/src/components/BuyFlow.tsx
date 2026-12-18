@@ -9,6 +9,16 @@ type Intent = { intentId: number; fiatDue: string; currency: string; payee: stri
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
+/** SEP-10 sign-in against this anchor; returns the session token. */
+async function signIn(account: string, sign: (xdr: string) => Promise<string>): Promise<string> {
+  const ch = await fetch(`/auth?account=${account}`).then((r) => r.json());
+  if (!ch.transaction) throw new Error(ch.error ?? "could not get a sign-in challenge");
+  const r = await fetch("/auth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ transaction: await sign(ch.transaction) }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error ?? "sign-in failed");
+  return j.token;
+}
+
 async function post<T>(url: string, data: unknown): Promise<T> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
   const j = await r.json();
@@ -29,6 +39,7 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
   const [result, setResult] = useState<{ hash?: string; context?: string } | null>(null);
   const [now, setNow] = useState(0);
   const [testSecret, setTestSecret] = useState("");
+  const [session, setSession] = useState(token ?? "");
 
   useEffect(() => {
     fetch("/api/offers").then((r) => r.json()).then((j) => {
@@ -52,9 +63,14 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
       const f = await import("@stellar/freighter-api");
       const r = await f.requestAccess();
       if (r.error) throw new Error(String(r.error));
+      setSession(await signIn(r.address, async (xdr) => {
+        const s = await f.signTransaction(xdr, { networkPassphrase: PASSPHRASE, address: r.address });
+        if (s.error) throw new Error(String(s.error));
+        return s.signedTxXdr;
+      }));
       setAccount(r.address);
     } catch (e) {
-      setErr(`Freighter: ${(e as Error).message}. You can also paste your address.`);
+      setErr(`Freighter: ${(e as Error).message}. You can also make a testnet wallet below.`);
     }
   }
 
@@ -71,6 +87,11 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
         .addOperation(Operation.changeTrust({ asset: new Asset("USDC", USDC_ISSUER) })).setTimeout(60).build();
       tx.sign(kp);
       await h.submitTransaction(tx);
+      setSession(await signIn(kp.publicKey(), async (xdr) => {
+        const c = TransactionBuilder.fromXDR(xdr, PASSPHRASE);
+        c.sign(kp);
+        return c.toXDR();
+      }));
       setAccount(kp.publicKey());
       setTestSecret(kp.secret());
     } catch (e) { setErr(`Could not create a test wallet: ${(e as Error).message}`); }
@@ -81,7 +102,7 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
     if (!offer) return;
     setBusy(true); setErr("");
     try {
-      const i = await post<Intent>("/api/reserve", { token, account, offerId: offer.id, amount });
+      const i = await post<Intent>("/api/reserve", { token: session, offerId: offer.id, amount });
       setIntent(i);
       setStep(1);
     } catch (e) { setErr((e as Error).message); }
@@ -150,17 +171,19 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
           </div>
           {!fixedAccount && (
             <div className="field">
-              <label htmlFor="acct">Your Stellar address</label>
-              <input id="acct" placeholder="G…" value={account} onChange={(e) => setAccount(e.target.value.trim())} spellCheck={false} />
+              <span style={{ fontWeight: 700, fontSize: "0.95rem" }}>Your Stellar wallet</span>
+              <span className="muted small">
+                {account ? `Signed in as ${short(account)}. USDC goes here.` : "Sign in so the USDC can only go to an account you control."}
+              </span>
               <div className="row">
-                <button type="button" className="btn ghost" onClick={connectFreighter}>Use my Freighter address</button>
+                <button type="button" className="btn ghost" onClick={connectFreighter}>Sign in with Freighter</button>
                 <button type="button" className="btn ghost" disabled={making} onClick={makeTestWallet}>{making ? "Creating and funding…" : "Make me a testnet wallet"}</button>
               </div>
               {testSecret && <p className="muted small">Test wallet ready with a USDC trustline. Its secret key, if you want to import it into a wallet: <code>{testSecret}</code></p>}
             </div>
           )}
           {fixedAccount && <p className="muted small" style={{ marginTop: 16 }}>USDC goes to your wallet account {short(fixedAccount)}.</p>}
-          <button className="btn wide" disabled={busy || making || !offer || !account} onClick={reserve}>
+          <button className="btn wide" disabled={busy || making || !offer || !account || !session} onClick={reserve}>
             {busy ? "Reserving on-chain…" : `Reserve ${amount || 0} USDC`}
           </button>
         </>

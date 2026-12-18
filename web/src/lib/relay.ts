@@ -43,7 +43,14 @@ export async function intentView(intentId: number) {
     provider: o.provider as string,
     seller: o.seller as string,
     expires: Number(i.expires),
+    sep24Ref: i.sep24_ref ? Buffer.from(i.sep24_ref).toString("hex") : null,
   };
+}
+
+/** Cancels an intent (the anchor is its caller, and anyone may cancel after expiry). */
+export async function cancel(intentId: number) {
+  const c = await keyClient(process.env.ANCHOR_SECRET!);
+  await (await c.cancel_intent({ intent_id: BigInt(intentId) })).signAndSend();
 }
 
 export async function fulfill(intentId: number, proof: ProofArg) {

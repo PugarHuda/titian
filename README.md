@@ -96,8 +96,9 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 
 ## Try it
 
-1. **In the browser:** open https://titian-six.vercel.app, choose **Make me a testnet wallet**, reserve some USDC,
-   then press **Send … and prove it**. The page shows the settlement transaction and the signed transfer record.
+1. **In the browser:** open https://titian-six.vercel.app, choose **Make me a testnet wallet** (or sign in with
+   Freighter), reserve some USDC, then press **Send … and prove it**. The web app signs in with SEP-10 too, so an
+   order can only be opened by the account that will receive the USDC. The page shows the settlement transaction and the signed transfer record.
 2. **From a real Stellar wallet:** at https://demo-wallet.stellar.org, generate a keypair, choose **Add asset** with
    `USDC` and home domain `titian-six.vercel.app`, add the trustline, then pick **SEP-24 Deposit**.
 3. **As a seller:** open `/sell` with Freighter on testnet. **Get 200 testnet USDC** swaps XLM on the DEX. Then
