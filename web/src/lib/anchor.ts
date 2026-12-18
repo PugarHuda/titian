@@ -1,0 +1,93 @@
+// Stateless SEP-10 / SEP-24 anchor. There is no database: SEP-24 transaction ids are
+// HMAC-tagged, and their status lives in the Soroban contract (`sep24_status`), keyed by
+// sha256(id). Anyone can audit every deposit this anchor ever handled on-chain.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { Keypair, WebAuth } from "@stellar/stellar-sdk";
+import { PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
+import { readClient } from "./ramp.ts";
+
+const secret = () => {
+  const s = process.env.ANCHOR_SECRET;
+  if (!s) throw new Error("ANCHOR_SECRET not set");
+  return s;
+};
+export const anchorKeypair = () => Keypair.fromSecret(secret());
+const macKey = () => createHash("sha256").update("titian-mac|" + secret()).digest();
+
+const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+const hmac = (data: string) => createHmac("sha256", macKey()).update(data).digest();
+
+// ---- JWT (HS256) ----
+export function signJwt(claims: Record<string, unknown>, ttlSec: number, iss: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = b64u(JSON.stringify({ iss, iat: now, exp: now + ttlSec, ...claims }));
+  return `${head}.${body}.${b64u(hmac(`${head}.${body}`))}`;
+}
+
+export function verifyJwt<T = Record<string, unknown>>(token: string | null | undefined): (T & { sub: string; exp: number }) | null {
+  if (!token) return null;
+  const [h, b, s] = token.replace(/^Bearer\s+/i, "").split(".");
+  if (!h || !b || !s) return null;
+  const want = hmac(`${h}.${b}`);
+  const got = Buffer.from(s, "base64url");
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  const c = JSON.parse(Buffer.from(b, "base64url").toString());
+  return c.exp > Date.now() / 1000 ? c : null;
+}
+
+// ---- SEP-10 ----
+export function challenge(account: string, homeDomain: string): string {
+  return WebAuth.buildChallengeTx(anchorKeypair(), account, homeDomain, 300, PASSPHRASE, homeDomain);
+}
+
+/** Verifies a signed challenge; returns the authenticated account. Master-key signature required. */
+export function verifyChallenge(xdr: string, homeDomain: string): string {
+  const server = anchorKeypair().publicKey();
+  const { clientAccountID } = WebAuth.readChallengeTx(xdr, server, PASSPHRASE, homeDomain, homeDomain);
+  WebAuth.verifyChallengeTxSigners(xdr, server, PASSPHRASE, [clientAccountID], homeDomain, homeDomain);
+  return clientAccountID;
+}
+
+// ---- SEP-24 transaction ids ----
+export function newTxId(account: string): string {
+  const ts = Date.now().toString(36);
+  const nonce = randomBytes(6).toString("hex");
+  const tag = hmac(`${ts}|${nonce}|${account}`).subarray(0, 8).toString("hex");
+  return `${ts}-${nonce}-${tag}`;
+}
+
+export function txIdValid(id: string, account: string): boolean {
+  const [ts, nonce, tag] = id.split("-");
+  if (!ts || !nonce || !tag) return false;
+  return hmac(`${ts}|${nonce}|${account}`).subarray(0, 8).toString("hex") === tag;
+}
+
+export const txRef = (id: string) => createHash("sha256").update(id).digest();
+const startedAt = (id: string) => new Date(parseInt(id.split("-")[0], 36)).toISOString();
+
+/** SEP-24 transaction object, built from the on-chain status. */
+export async function sep24Transaction(id: string, origin: string) {
+  const c = await readClient();
+  const st = (await c.sep24_status({ sep24_ref: txRef(id) })).result as
+    | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; updated: bigint }
+    | undefined;
+  const base = {
+    id,
+    kind: "deposit",
+    started_at: startedAt(id),
+    more_info_url: `${origin}/tx/${id}`,
+  };
+  if (!st) return { ...base, status: "incomplete" };
+  const state = Number(typeof st.state === "number" ? st.state : 0) || ({ Pending: 1, Completed: 2, Cancelled: 3 } as Record<string, number>)[String(st.state)] || 1;
+  const status = state === 2 ? "completed" : state === 3 ? "expired" : "pending_user_transfer_start";
+  return {
+    ...base,
+    status,
+    amount_in: fmtFiat(st.fiat_due),
+    amount_out: fmtUsdc(st.amount),
+    amount_fee: "0",
+    message: `Titian intent #${st.intent_id}`,
+    ...(state !== 1 ? { completed_at: new Date(Number(st.updated) * 1000).toISOString() } : {}),
+  };
+}

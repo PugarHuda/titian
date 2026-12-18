@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Build, deploy and seed the Titian ramp on Stellar testnet.
+# Needs: stellar CLI, identities titian-admin / titian-anchor / titian-seller-* , .secrets.env
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+REFLECTOR_FX=CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W   # Reflector forex feed (testnet)
+USDC=$(stellar contract id asset --asset USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 --network testnet)
+
+cargo test -q
+stellar contract build
+CID=$(stellar contract deploy --wasm target/wasm32v1-none/release/titian_ramp.wasm \
+  --source titian-admin --network testnet --alias titian-ramp -- \
+  --admin titian-admin --usdc "$USDC" --oracle "$REFLECTOR_FX" --band_bps 300 --intent_ttl 3600)
+echo "contract: $CID"
+(cd web && node scripts/seed.mjs "$CID")
+echo "NEXT_PUBLIC_CONTRACT_ID=$CID"
