@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 
 export default async function Wallets() {
   const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "titian";
+  const host = process.env.HOME_DOMAIN ?? h.get("host") ?? "titian";
   return (
     <>
       <div className="page-head">

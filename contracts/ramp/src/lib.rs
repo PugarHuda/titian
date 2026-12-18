@@ -49,6 +49,7 @@ pub enum Error {
     PaymentAlreadyUsed = 18,
     MissingField = 19,
     RefAlreadyUsed = 20,
+    RecipientBusy = 21,
 }
 
 #[contracttype]
@@ -166,7 +167,10 @@ enum Key {
     NextIntent,
     Used(BytesN<32>),
     Rep(Address),
-    Ref(BytesN<32>),
+    /// SEP-24 status, namespaced by the intent caller (the anchor) so nobody can claim its refs.
+    Ref(Address, BytesN<32>),
+    /// Recipient has an open intent (one at a time limits free liquidity locking).
+    Open(Address),
 }
 
 #[contractevent]
@@ -233,7 +237,7 @@ fn next_id(env: &Env, key: Key) -> u64 {
 fn set_ref(env: &Env, i: &Intent, intent_id: u64, state: RefState) {
     if let Some(r) = &i.sep24_ref {
         let st = RefStatus { intent_id, state, amount: i.amount, fiat_due: i.fiat_due, updated: env.ledger().timestamp() };
-        save(env, &Key::Ref(r.clone()), &st);
+        save(env, &Key::Ref(i.caller.clone(), r.clone()), &st);
     }
 }
 
@@ -425,10 +429,14 @@ impl Ramp {
         let now = env.ledger().timestamp();
         let id = next_id(&env, Key::NextIntent);
         if let Some(r) = &sep24_ref {
-            if env.storage().persistent().has(&Key::Ref(r.clone())) {
+            if env.storage().persistent().has(&Key::Ref(caller.clone(), r.clone())) {
                 panic_with_error!(&env, Error::RefAlreadyUsed);
             }
         }
+        if env.storage().persistent().has(&Key::Open(recipient.clone())) {
+            panic_with_error!(&env, Error::RecipientBusy);
+        }
+        save(&env, &Key::Open(recipient.clone()), &true);
         let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref };
         save(&env, &Key::Intent(id), &intent);
         set_ref(&env, &intent, id, RefState::Pending);
@@ -447,6 +455,7 @@ impl Ramp {
         o.available += i.amount;
         save(&env, &Key::Offer(i.offer_id), &o);
         env.storage().persistent().remove(&Key::Intent(intent_id));
+        env.storage().persistent().remove(&Key::Open(i.recipient.clone()));
         set_ref(&env, &i, intent_id, RefState::Cancelled);
         IntentCancelled { intent_id }.publish(&env);
     }
@@ -516,6 +525,7 @@ impl Ramp {
         o.locked -= i.amount;
         save(&env, &Key::Offer(i.offer_id), &o);
         env.storage().persistent().remove(&Key::Intent(intent_id));
+        env.storage().persistent().remove(&Key::Open(i.recipient.clone()));
         set_ref(&env, &i, intent_id, RefState::Completed);
         let rk = Key::Rep(o.seller.clone());
         let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
@@ -544,8 +554,8 @@ impl Ramp {
     pub fn intent(env: Env, intent_id: u64) -> Intent {
         load(&env, &Key::Intent(intent_id))
     }
-    pub fn sep24_status(env: Env, sep24_ref: BytesN<32>) -> Option<RefStatus> {
-        env.storage().persistent().get(&Key::Ref(sep24_ref))
+    pub fn sep24_status(env: Env, caller: Address, sep24_ref: BytesN<32>) -> Option<RefStatus> {
+        env.storage().persistent().get(&Key::Ref(caller, sep24_ref))
     }
     pub fn reputation(env: Env, seller: Address) -> Reputation {
         env.storage().persistent().get(&Key::Rep(seller)).unwrap_or_default()

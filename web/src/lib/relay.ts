@@ -56,7 +56,7 @@ export function contractError(e: unknown): string {
     "5": "unknown payment rail", "6": "not enough liquidity in this offer", "7": "intent expired", "10": "claim identifier mismatch",
     "11": "proof not signed by a trusted attestor", "12": "proof is from a different payment provider", "13": "proof was made for another intent",
     "14": "payment went to the wrong recipient", "15": "payment was in the wrong currency", "16": "payment amount too low",
-    "17": "payment is older than the intent", "18": "this payment was already used", "19": "proof is missing a required field", "20": "SEP-24 reference already used",
+    "17": "payment is older than the intent", "18": "this payment was already used", "19": "proof is missing a required field", "20": "SEP-24 reference already used", "21": "this address already has an open order: finish or wait for it to expire",
   };
   return code ? `contract rejected: ${names[code] ?? `error #${code}`}` : m.slice(0, 300);
 }

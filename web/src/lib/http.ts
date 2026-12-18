@@ -4,12 +4,14 @@ export const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Access-Control-Allow-Origin": "*" } });
 export const fail = (error: string, status = 400) => json({ error }, status);
 
-/** Public origin of this deployment (scheme + host), as seen by the caller. */
+/**
+ * Public origin of this anchor. Fixed by HOME_DOMAIN in production so a forged Host header
+ * cannot change the SEP-10 home domain; local dev falls back to the request URL.
+ */
 export function originOf(req: Request): string {
-  const u = new URL(req.url);
-  const host = req.headers.get("x-forwarded-host") ?? u.host;
-  const proto = req.headers.get("x-forwarded-proto") ?? u.protocol.replace(":", "");
-  return `${proto}://${host}`;
+  const home = process.env.HOME_DOMAIN;
+  if (home) return home.startsWith("localhost") ? `http://${home}` : `https://${home}`;
+  return new URL(req.url).origin;
 }
 export const hostOf = (req: Request) => new URL(originOf(req)).host;
 

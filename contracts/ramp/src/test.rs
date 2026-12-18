@@ -140,12 +140,13 @@ fn sep24_status_tracks_intent() {
     let o = offer(&t);
     let r = BytesN::from_array(&t.env, &[1u8; 32]);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &Some(r.clone()));
-    assert_eq!(t.ramp.sep24_status(&r).unwrap().state, RefState::Pending);
-    let dup = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &Some(r.clone()));
+    assert_eq!(t.ramp.sep24_status(&t.buyer, &r).unwrap().state, RefState::Pending);
+    let other = Address::generate(&t.env);
+    let dup = t.ramp.try_signal_intent(&t.buyer, &other, &o, &USDC_UNIT, &Some(r.clone()));
     assert_eq!(dup.unwrap_err().unwrap().get_code(), Error::RefAlreadyUsed as u32);
     let now = t.env.ledger().timestamp();
     t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &context(i, "9.30", "seller-wise-42", "EUR", "9", now * 1000), now as u32));
-    assert_eq!(t.ramp.sep24_status(&r).unwrap().state, RefState::Completed);
+    assert_eq!(t.ramp.sep24_status(&t.buyer, &r).unwrap().state, RefState::Completed);
 }
 
 fn fulfill_err(t: &T, i: u64, ctx: &str) -> u32 {
@@ -190,8 +191,33 @@ fn payment_cannot_be_reused() {
     let now = t.env.ledger().timestamp();
     let i1 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
     t.ramp.fulfill(&i1, &sign(&t.env, &t.sk, &context(i1, "9.30", "seller-wise-42", "EUR", "555", now * 1000), now as u32));
+    // the recipient's slot frees up once the first intent settles
     let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
     assert_eq!(fulfill_err(&t, i2, &context(i2, "9.30", "seller-wise-42", "EUR", "555", now * 1000)), Error::PaymentAlreadyUsed as u32);
+}
+
+#[test]
+fn one_open_intent_per_recipient() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::RecipientBusy as u32);
+    t.ramp.cancel_intent(&i);
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+}
+
+#[test]
+fn sep24_refs_are_namespaced_by_caller() {
+    let t = setup();
+    let o = offer(&t);
+    let r = BytesN::from_array(&t.env, &[7u8; 32]);
+    let attacker = Address::generate(&t.env);
+    t.ramp.signal_intent(&attacker, &attacker, &o, &USDC_UNIT, &Some(r.clone()));
+    // the anchor's own ref is unaffected by someone else using the same bytes first
+    assert!(t.ramp.sep24_status(&t.buyer, &r).is_none());
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &Some(r.clone()));
+    assert_eq!(t.ramp.sep24_status(&t.buyer, &r).unwrap().state, RefState::Pending);
 }
 
 #[test]

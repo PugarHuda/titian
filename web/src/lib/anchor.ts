@@ -69,7 +69,7 @@ const startedAt = (id: string) => new Date(parseInt(id.split("-")[0], 36)).toISO
 /** SEP-24 transaction object, built from the on-chain status. */
 export async function sep24Transaction(id: string, origin: string) {
   const c = await readClient();
-  const st = (await c.sep24_status({ sep24_ref: txRef(id) })).result as
+  const st = (await c.sep24_status({ caller: anchorKeypair().publicKey(), sep24_ref: txRef(id) })).result as
     | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; updated: bigint }
     | undefined;
   const base = {
