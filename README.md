@@ -8,7 +8,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDS4ZOC3FJAR55F3PAWEFOIZX5BYQGHX66KIUS5QIPUPFHVKF33JWGSC`](https://stellar.expert/explorer/testnet/contract/CDS4ZOC3FJAR55F3PAWEFOIZX5BYQGHX66KIUS5QIPUPFHVKF33JWGSC)
+- Escrow contract: [`CDUUNZ6JZY4E6OXAZG5S3OJNYHZO2FT7UK2JO6AJI7E4WDW243BFQOYN`](https://stellar.expert/explorer/testnet/contract/CDUUNZ6JZY4E6OXAZG5S3OJNYHZO2FT7UK2JO6AJI7E4WDW243BFQOYN)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -117,8 +117,9 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 - **"zkTLS" means an attestor's signature here, not an on-chain SNARK.** The TLS session is proven to the Reclaim
   attestor network. On-chain, the contract verifies that attestor's ECDSA signature and the claim contents.
 - **Open risks.** Anyone can reserve liquidity and never pay. That is bounded by the 1-hour expiry and by a limit
-  of one open intent per recipient. A production version would add buyer deposits or signed gating, as other P2P
-  ramps do. Seller KYC and AML are out of scope for this prototype.
+  of one open intent per (caller, recipient). If someone opens an order through the anchor in your name, you simply
+  continue that order, because it is a valid order for you. A production version would add buyer deposits or signed
+  gating, as other P2P ramps do. Seller KYC and AML are out of scope for this prototype.
 
 ## Repository
 

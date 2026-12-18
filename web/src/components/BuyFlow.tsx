@@ -5,7 +5,7 @@ import { Bridge } from "./Bridge";
 import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
 
 type OfferRow = { id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number; fills: number; volume: number };
-type Intent = { intentId: number; fiatDue: string; currency: string; payee: string; provider: string; amount: string; expires: number; hash?: string };
+type Intent = { intentId: number; fiatDue: string; currency: string; payee: string; provider: string; amount: string; expires: number; hash?: string; resumed?: boolean };
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
@@ -169,6 +169,7 @@ export function BuyFlow({ token, account: fixedAccount, presetAmount }: { token?
       {intent && step >= 1 && step < 4 && (
         <>
           <h2>Pay the seller</h2>
+          {intent.resumed && <p className="small">This address already had an open order, so you are continuing it.</p>}
           <p className="muted small">
             The escrow holds {Number(intent.amount) / 1e7} USDC for you for the next {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}.
           </p>

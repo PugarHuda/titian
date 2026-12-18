@@ -203,6 +203,12 @@ fn one_open_intent_per_recipient() {
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
     let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::RecipientBusy as u32);
+    assert_eq!(t.ramp.open_intent(&t.buyer, &t.buyer), Some(i));
+    // a stranger's intent naming the same recipient does not block the recipient's own caller
+    let stranger = Address::generate(&t.env);
+    let victim = Address::generate(&t.env);
+    t.ramp.signal_intent(&stranger, &victim, &o, &USDC_UNIT, &None);
+    t.ramp.signal_intent(&t.buyer, &victim, &o, &USDC_UNIT, &None);
     t.ramp.cancel_intent(&i);
     t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
 }

@@ -169,8 +169,9 @@ enum Key {
     Rep(Address),
     /// SEP-24 status, namespaced by the intent caller (the anchor) so nobody can claim its refs.
     Ref(Address, BytesN<32>),
-    /// Recipient has an open intent (one at a time limits free liquidity locking).
-    Open(Address),
+    /// Open intent id per (caller, recipient). One at a time limits free liquidity locking;
+    /// scoping by caller means a stranger's intents cannot lock a recipient out of the anchor.
+    Open(Address, Address),
 }
 
 #[contractevent]
@@ -433,12 +434,13 @@ impl Ramp {
                 panic_with_error!(&env, Error::RefAlreadyUsed);
             }
         }
-        if env.storage().persistent().has(&Key::Open(recipient.clone())) {
+        let open = Key::Open(caller.clone(), recipient.clone());
+        if env.storage().persistent().has(&open) {
             panic_with_error!(&env, Error::RecipientBusy);
         }
-        save(&env, &Key::Open(recipient.clone()), &true);
         let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref };
         save(&env, &Key::Intent(id), &intent);
+        save(&env, &open, &id);
         set_ref(&env, &intent, id, RefState::Pending);
         IntentSignaled { intent_id: id, offer_id, recipient, amount, fiat_due: due }.publish(&env);
         id
@@ -455,7 +457,7 @@ impl Ramp {
         o.available += i.amount;
         save(&env, &Key::Offer(i.offer_id), &o);
         env.storage().persistent().remove(&Key::Intent(intent_id));
-        env.storage().persistent().remove(&Key::Open(i.recipient.clone()));
+        env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
         set_ref(&env, &i, intent_id, RefState::Cancelled);
         IntentCancelled { intent_id }.publish(&env);
     }
@@ -525,7 +527,7 @@ impl Ramp {
         o.locked -= i.amount;
         save(&env, &Key::Offer(i.offer_id), &o);
         env.storage().persistent().remove(&Key::Intent(intent_id));
-        env.storage().persistent().remove(&Key::Open(i.recipient.clone()));
+        env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
         set_ref(&env, &i, intent_id, RefState::Completed);
         let rk = Key::Rep(o.seller.clone());
         let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
@@ -553,6 +555,10 @@ impl Ramp {
     }
     pub fn intent(env: Env, intent_id: u64) -> Intent {
         load(&env, &Key::Intent(intent_id))
+    }
+    /// The open intent `caller` holds for `recipient`, so a client can resume it.
+    pub fn open_intent(env: Env, caller: Address, recipient: Address) -> Option<u64> {
+        env.storage().persistent().get(&Key::Open(caller, recipient))
     }
     pub fn sep24_status(env: Env, caller: Address, sep24_ref: BytesN<32>) -> Option<RefStatus> {
         env.storage().persistent().get(&Key::Ref(caller, sep24_ref))

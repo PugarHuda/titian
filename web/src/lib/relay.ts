@@ -14,6 +14,12 @@ export async function hasUsdcTrustline(account: string): Promise<boolean | "no-a
   }
 }
 
+/** Open intent this anchor already holds for `recipient`, if any. */
+export async function openIntent(recipient: string): Promise<number | null> {
+  const r = (await (await readClient()).open_intent({ caller: anchorKeypair().publicKey(), recipient })).result;
+  return r === undefined || r === null ? null : Number(r);
+}
+
 export async function reserve(recipient: string, offerId: number, amount: bigint, ref?: Buffer) {
   const c = await keyClient(process.env.ANCHOR_SECRET!);
   const tx = await c.signal_intent({ caller: anchorKeypair().publicKey(), recipient, offer_id: BigInt(offerId), amount, sep24_ref: ref });
