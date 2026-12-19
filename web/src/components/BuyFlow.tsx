@@ -482,7 +482,7 @@ export function BuyFlow({
                   <p className="note">
                     On testnet the bank is simulated: a test attestor signs the transfer record in the format Reclaim attestors use, and the contract verifies it the same way.
                   </p>
-                  {step === 1 && <TamperPanel intentId={intent.intentId} />}
+                  {step === 1 && session && <TamperPanel intentId={intent.intentId} token={session} />}
                 </>
               ) : (
                 <button className="btn light wide" disabled={!!busy} onClick={proveReclaim}>

@@ -2,7 +2,8 @@
 // and simulates `fulfill` with it. Nothing is sent: the response is the contract's own verdict.
 import { rpc } from "@stellar/stellar-sdk";
 import { signDemoClaim } from "@/lib/demoAttest";
-import { fail, json } from "@/lib/http";
+import { verifyJwt } from "@/lib/anchor";
+import { fail, ipOf, json, limited } from "@/lib/http";
 import { readClient } from "@/lib/ramp";
 import { contractError, intentView } from "@/lib/relay";
 
@@ -16,9 +17,14 @@ const ATTACKS = {
 type Attack = keyof typeof ATTACKS;
 
 export async function POST(req: Request) {
-  const { intentId, attack } = (await req.json()) as { intentId: number; attack: Attack };
+  const { intentId, attack, token } = (await req.json()) as { intentId: number; attack: Attack; token?: string };
   if (!(attack in ATTACKS)) return fail(`attack must be one of ${Object.keys(ATTACKS).join(", ")}`);
+  // the records carry the seller's account, which only this order's buyer may see
+  const t = verifyJwt(token);
+  if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
+  if (await limited(`tamper:${ipOf(req)}`, 30, 600)) return fail("too many attempts: try again in a few minutes", 429);
   const i = await intentView(Number(intentId));
+  if (i.recipient !== t.sub) return fail("this is not your order", 403);
   if (i.provider !== "demo") return fail("the tamper demo runs on the demo rail only");
   const cents = Math.round(Number(i.fiatDue) * 100);
   const p = await signDemoClaim({
@@ -40,5 +46,5 @@ export async function POST(req: Request) {
   } catch (e) {
     verdict = contractError(e);
   }
-  return json({ attack: ATTACKS[attack], verdict, context: p.context.toString() });
+  return json({ attack: ATTACKS[attack], verdict });
 }

@@ -11,12 +11,12 @@ const ATTACKS = [
   ["forge", "Edit the signed amount"],
 ] as const;
 
-export function TamperPanel({ intentId }: { intentId: number }) {
+export function TamperPanel({ intentId, token }: { intentId: number; token: string }) {
   const [rows, setRows] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   async function run(a: string) {
     setBusy(a);
-    const r = await fetch("/api/tamper", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ intentId, attack: a }) })
+    const r = await fetch("/api/tamper", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ intentId, attack: a, token }) })
       .then((x) => x.json()).catch((e) => ({ error: String(e) }));
     setRows((s) => ({ ...s, [a]: r.verdict ?? r.error }));
     setBusy("");
