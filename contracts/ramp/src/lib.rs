@@ -1201,13 +1201,29 @@ impl Ramp {
         if env.storage().persistent().has(&jk) {
             panic_with_error!(&env, Error::JurorBusy);
         }
-        let pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
-        if pool.len() >= MAX_POOL {
-            panic_with_error!(&env, Error::PoolFull);
-        }
+        let mut pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
         token::Client::new(&env, &c.usdc).transfer(&who, &env.current_contract_address(), &stake);
+        if pool.len() >= MAX_POOL {
+            // A full pool is not closed: a higher stake replaces the lowest-staked juror with no
+            // open case (refunded). Filling every seat with cheap accounts cannot lock honest
+            // jurors out; holding the pool costs more than anyone willing to outbid.
+            let mut low: Option<(u32, Address, Juror)> = None;
+            for (k, a) in pool.iter().enumerate() {
+                let j: Juror = load(&env, &Key::Juror(a.clone()));
+                if j.cases == 0 && low.as_ref().map_or(true, |l| j.stake < l.2.stake) {
+                    low = Some((k as u32, a, j));
+                }
+            }
+            match low {
+                Some((k, a, j)) if stake > j.stake => {
+                    pool.remove(k);
+                    env.storage().persistent().remove(&Key::Juror(a.clone()));
+                    token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &a, &j.stake);
+                }
+                _ => panic_with_error!(&env, Error::PoolFull),
+            }
+        }
         save(&env, &jk, &Juror { stake, cases: 0, since: env.ledger().timestamp() });
-        let mut pool = pool;
         pool.push_back(who);
         save(&env, &Key::Pool, &pool);
     }

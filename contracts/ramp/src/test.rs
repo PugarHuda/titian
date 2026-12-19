@@ -761,9 +761,23 @@ fn staked_jurors_are_drawn_for_disputes() {
         sac.mint(&j, &(10 * USDC_UNIT));
         t.ramp.join_panel(&j, &(10 * USDC_UNIT));
     }
+    // a full pool is not closed: a higher stake replaces the lowest idle juror (the slashed
+    // dissenter, 9 USDC), who is refunded
+    let idle = |a: &Address| t.ramp.juror(a).unwrap().cases == 0;
+    let low = t.ramp.pool().iter().filter(|a| idle(a)).min_by_key(|a| t.ramp.juror(a).unwrap().stake).unwrap();
+    let floor = t.ramp.juror(&low).unwrap().stake;
+    assert!(floor < 10 * USDC_UNIT);
     let extra = Address::generate(&t.env);
     sac.mint(&extra, &(10 * USDC_UNIT));
-    assert_eq!(t.ramp.try_join_panel(&extra, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::PoolFull as u32);
+    let before = t.usdc.balance(&low);
+    t.ramp.join_panel(&extra, &(10 * USDC_UNIT));
+    assert_eq!(t.ramp.pool().len(), 30);
+    assert!(t.ramp.pool().contains(&extra) && !t.ramp.pool().contains(&low));
+    assert_eq!(t.usdc.balance(&low), before + floor);
+    // matching the lowest stake is not enough
+    let late2 = Address::generate(&t.env);
+    sac.mint(&late2, &(10 * USDC_UNIT));
+    assert_eq!(t.ramp.try_join_panel(&late2, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::PoolFull as u32);
 }
 
 #[test]
