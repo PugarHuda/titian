@@ -36,8 +36,25 @@ export async function body(req: Request): Promise<Record<string, string>> {
 const hits = new Map<string, number[]>();
 /** True when `key` made `max` calls in the last `windowSec`. The anchor gates offers on-chain
  *  (every intent needs its co-signature), so this is where buyer spam actually stops.
- *  ponytail: per-instance memory; move to a shared store (Redis) once there is real traffic. */
-export function limited(key: string, max: number, windowSec: number): boolean {
+ *  Shared across server instances through Upstash Redis when it is connected (fixed window:
+ *  INCR, then EXPIRE on the first hit); per-instance memory otherwise, and if Redis fails. */
+export async function limited(key: string, max: number, windowSec: number): Promise<boolean> {
+  const url = process.env.KV_REST_API_URL, token = process.env.KV_REST_API_TOKEN;
+  if (url && token) {
+    try {
+      const k = `titian:rl:${key}`;
+      const r = await fetch(`${url}/pipeline`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify([["INCR", k], ["EXPIRE", k, String(windowSec), "NX"]]),
+        cache: "no-store",
+      });
+      const [{ result }] = (await r.json()) as { result: number }[];
+      if (typeof result === "number") return result > max;
+    } catch {
+      // fall through to the local window
+    }
+  }
   const now = Date.now();
   const recent = (hits.get(key) ?? []).filter((t) => now - t < windowSec * 1000);
   const over = recent.length >= max;

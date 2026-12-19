@@ -6,7 +6,7 @@ import { keyClient, readClient } from "@/lib/ramp";
 import { contractError } from "@/lib/relay";
 
 export async function POST(req: Request) {
-  if (limited(`refund:${ipOf(req)}`, 10, 600)) return fail("too many requests: try again in a few minutes", 429);
+  if (await limited(`refund:${ipOf(req)}`, 10, 600)) return fail("too many requests: try again in a few minutes", 429);
   const { offerId } = await req.json();
   if (!Number.isInteger(offerId) || offerId < 0) return fail("pass offerId");
   const o = (await (await readClient()).offer({ offer_id: BigInt(offerId) })).result;

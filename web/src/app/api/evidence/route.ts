@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const b = await req.json();
   const t = verifyJwt(b.token);
   if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
-  if (limited(`ev:${ipOf(req)}`, 10, 600)) return fail("too many notes: try again in a few minutes", 429);
+  if (await limited(`ev:${ipOf(req)}`, 10, 600)) return fail("too many notes: try again in a few minutes", 429);
   const note = String(b.note ?? "").trim();
   if (!note || Buffer.byteLength(note) > 512) return fail("write a note of up to 512 bytes");
   try {
