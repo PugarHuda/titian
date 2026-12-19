@@ -12,7 +12,7 @@ export type ProofArg = {
   owner: Buffer;
   timestamp_s: number;
   epoch: number;
-  signature: Buffer;
+  signatures: Buffer[];
 };
 
 /** Canonical JSON (RFC 8785 subset: sorted keys, no whitespace) for string-only objects. */
@@ -48,13 +48,13 @@ export async function signDemoClaim(p: {
     epoch: 1,
   };
   const sig = await new Wallet(key).signMessage(createSignDataForClaim({ ...claim, identifier: "" } as never));
-  return toProofArg(claim, sig);
+  return toProofArg(claim, [sig]);
 }
 
-/** Shapes a Reclaim proof (`claimData` + signature) into the contract's `Proof` struct. */
+/** Shapes a Reclaim proof (`claimData` + signatures) into the contract's `Proof` struct. */
 export function toProofArg(
   c: { provider: string; parameters: string; context: string; owner: string; timestampS: number; epoch: number },
-  signature: string,
+  signatures: string[],
 ): ProofArg {
   return {
     provider: Buffer.from(c.provider),
@@ -63,6 +63,6 @@ export function toProofArg(
     owner: Buffer.from(c.owner),
     timestamp_s: c.timestampS,
     epoch: c.epoch,
-    signature: Buffer.from(signature.replace(/^0x/, ""), "hex"),
+    signatures: signatures.map((s) => Buffer.from(s.replace(/^0x/, ""), "hex")),
   };
 }

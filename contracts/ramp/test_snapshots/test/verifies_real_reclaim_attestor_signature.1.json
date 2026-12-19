@@ -53,6 +53,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "arbiter"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "band_bps"
                             },
                             "val": {
@@ -61,10 +69,42 @@
                           },
                           {
                             "key": {
+                              "symbol": "base_limit"
+                            },
+                            "val": {
+                              "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_bps"
+                            },
+                            "val": {
+                              "u32": 25
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_to"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "intent_ttl"
                             },
                             "val": {
                               "u64": "3600"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_limit"
+                            },
+                            "val": {
+                              "i128": "10000000000"
                             }
                           },
                           {

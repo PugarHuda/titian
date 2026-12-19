@@ -34,7 +34,8 @@ export type Offer = {
   currency: string;
   price_e7: bigint;
   provider: string;
-  payee: string;
+  payee_hash: Buffer;
+  payee_box: Buffer;
   available: bigint;
   locked: bigint;
 };
@@ -45,7 +46,7 @@ export async function listOffers(): Promise<Offer[]> {
   const out = await Promise.all(
     Array.from({ length: n }, async (_, id) => {
       const o = (await c.offer({ offer_id: BigInt(id) })).result;
-      return { id, ...o, payee: Buffer.from(o.payee).toString("utf8") } as Offer;
+      return { id, ...o } as Offer;
     }),
   );
   return out.filter((o) => o.available > 0n);

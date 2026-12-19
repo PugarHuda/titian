@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   const proof = Array.isArray(parsed) ? parsed[0] : parsed;
   if (!proof?.claimData || !proof.signatures?.length) return fail("body is not a Reclaim proof");
   try {
-    const hash = await fulfill(intent, toProofArg(proof.claimData, proof.signatures[0]));
+    const hash = await fulfill(intent, toProofArg(proof.claimData, proof.signatures));
     return json({ ok: true, hash });
   } catch (e) {
     return fail(contractError(e));

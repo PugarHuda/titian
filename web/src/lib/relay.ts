@@ -4,6 +4,7 @@ import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, RAILS, fmtFiat } from "./config.ts";
 import type { ProofArg } from "./demoAttest.ts";
 import { keyClient, readClient } from "./ramp.ts";
+import { openPayee } from "./seal.ts";
 
 export async function hasUsdcTrustline(account: string): Promise<boolean | "no-account"> {
   try {
@@ -27,6 +28,8 @@ export async function reserve(recipient: string, offerId: number, amount: bigint
   return { intentId: Number(sent.result), hash: sent.sendTransactionResponse?.hash };
 }
 
+/** Full intent details for the server. `payee` is the seller's opened account: only hand it
+ *  to the intent's own buyer (see `publicIntent`). */
 export async function intentView(intentId: number) {
   const c = await readClient();
   const i = (await c.intent({ intent_id: BigInt(intentId) })).result;
@@ -36,15 +39,41 @@ export async function intentView(intentId: number) {
     intentId,
     offerId: Number(i.offer_id),
     recipient: i.recipient as string,
+    caller: i.caller as string,
     amount: i.amount.toString(),
+    fee: i.fee.toString(),
     fiatDue: fmtFiat(i.fiat_due, rail.decimals),
     currency: o.currency as string,
-    payee: Buffer.from(o.payee).toString("utf8"),
+    payee: openPayee(o.payee_box, o.payee_hash) ?? "",
     provider: o.provider as string,
+    rail: rail.label,
     seller: o.seller as string,
+    created: Number(i.created),
     expires: Number(i.expires),
+    disputed: Boolean(i.disputed),
     sep24Ref: i.sep24_ref ? Buffer.from(i.sep24_ref).toString("hex") : null,
   };
+}
+
+export type IntentView = Awaited<ReturnType<typeof intentView>>;
+
+/** What anyone may see about an intent: no seller account details. */
+export const publicIntent = ({ payee: _p, sep24Ref: _r, ...rest }: IntentView) => rest;
+
+/** Every open intent, newest first. Fine at demo scale; an indexer replaces this later. */
+export async function openIntents(filter: (i: IntentView) => boolean) {
+  const n = Number((await (await readClient()).intent_count()).result);
+  const all = await Promise.all(
+    Array.from({ length: n }, (_, k) => n - 1 - k).map((id) => intentView(id).catch(() => null)),
+  );
+  return all.filter((i): i is IntentView => !!i && filter(i));
+}
+
+/** Freezes an intent for the arbiter. The anchor raises it as the intent's caller. */
+export async function dispute(intentId: number) {
+  const c = await keyClient(process.env.ANCHOR_SECRET!);
+  const sent = await (await c.dispute({ by: anchorKeypair().publicKey(), intent_id: BigInt(intentId) })).signAndSend();
+  return sent.sendTransactionResponse?.hash;
 }
 
 /** Cancels an intent (the anchor is its caller, and anyone may cancel after expiry). */
@@ -70,6 +99,8 @@ export function contractError(e: unknown): string {
     "11": "proof not signed by a trusted attestor", "12": "proof is from a different payment provider", "13": "proof was made for another intent",
     "14": "payment went to the wrong recipient", "15": "payment was in the wrong currency", "16": "payment amount too low",
     "17": "payment is older than the intent", "18": "this payment was already used", "19": "proof is missing a required field", "20": "SEP-24 reference already used", "21": "this address already has an open order: finish or wait for it to expire",
+    "22": "that is above this account's limit: each completed purchase raises it", "23": "only the buyer or seller can dispute this order", "24": "this order is in dispute: the arbiter decides it",
+    "25": "this order is not in dispute", "26": "fee above the 1% cap",
   };
   return code ? `contract rejected: ${names[code] ?? `error #${code}`}` : m.slice(0, 300);
 }

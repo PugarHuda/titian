@@ -125,6 +125,14 @@
                     },
                     {
                       "key": {
+                        "symbol": "threshold"
+                      },
+                      "val": {
+                        "u32": 1
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "time_key"
                       },
                       "val": {
@@ -165,7 +173,10 @@
                   "symbol": "wise"
                 },
                 {
-                  "bytes": "73656c6c65722d776973652d3432"
+                  "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
+                },
+                {
+                  "bytes": "6f70617175652d63697068657274657874"
                 }
               ]
             }
@@ -427,10 +438,26 @@
                   },
                   {
                     "key": {
+                      "symbol": "disputed"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "expires"
                     },
                     "val": {
                       "u64": "1800003600"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "fee"
+                    },
+                    "val": {
+                      "i128": "250000"
                     }
                   },
                   {
@@ -517,10 +544,18 @@
                   },
                   {
                     "key": {
-                      "symbol": "payee"
+                      "symbol": "payee_box"
                     },
                     "val": {
-                      "bytes": "73656c6c65722d776973652d3432"
+                      "bytes": "6f70617175652d63697068657274657874"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "payee_hash"
+                    },
+                    "val": {
+                      "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
                     }
                   },
                   {
@@ -545,6 +580,91 @@
                     },
                     "val": {
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "spec"
+                    },
+                    "val": {
+                      "map": [
+                        {
+                          "key": {
+                            "symbol": "amount_key"
+                          },
+                          "val": {
+                            "bytes": "746172676574416d6f756e74"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "attestors"
+                          },
+                          "val": {
+                            "vec": [
+                              {
+                                "bytes": "4a62316623ad457f02cdc5d997ded67a383ec569"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "currency_key"
+                          },
+                          "val": {
+                            "bytes": "74617267657443757272656e6379"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "fiat_decimals"
+                          },
+                          "val": {
+                            "u32": 2
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "payment_id_key"
+                          },
+                          "val": {
+                            "bytes": "7061796d656e744964"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "provider_hash"
+                          },
+                          "val": {
+                            "bytes": "3078616263313233"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "recipient_key"
+                          },
+                          "val": {
+                            "bytes": "746172676574526563697069656e744964"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "threshold"
+                          },
+                          "val": {
+                            "u32": 1
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "time_key"
+                          },
+                          "val": {
+                            "bytes": "74696d657374616d70"
+                          }
+                        }
+                      ]
                     }
                   }
                 ]
@@ -667,6 +787,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "threshold"
+                    },
+                    "val": {
+                      "u32": 1
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "time_key"
                     },
                     "val": {
@@ -716,6 +844,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "arbiter"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "band_bps"
                             },
                             "val": {
@@ -724,10 +860,42 @@
                           },
                           {
                             "key": {
+                              "symbol": "base_limit"
+                            },
+                            "val": {
+                              "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_bps"
+                            },
+                            "val": {
+                              "u32": 25
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_to"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "intent_ttl"
                             },
                             "val": {
                               "u64": "3600"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_limit"
+                            },
+                            "val": {
+                              "i128": "10000000000"
                             }
                           },
                           {

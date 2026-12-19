@@ -9,6 +9,7 @@ NETWORK_PASSPHRASE = "${PASSPHRASE}"
 SIGNING_KEY = "${anchorKeypair().publicKey()}"
 WEB_AUTH_ENDPOINT = "${o}/auth"
 TRANSFER_SERVER_SEP0024 = "${o}/sep24"
+ANCHOR_QUOTE_SERVER = "${o}/sep38"
 
 [DOCUMENTATION]
 ORG_NAME = "Titian"

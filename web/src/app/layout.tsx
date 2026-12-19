@@ -1,16 +1,25 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Atkinson_Hyperlegible, Bricolage_Grotesque } from "next/font/google";
+import { Michroma, Outfit } from "next/font/google";
 import { CONTRACT_ID, EXPERT } from "@/lib/config";
 import "./globals.css";
 
-const display = Bricolage_Grotesque({ variable: "--font-display", subsets: ["latin"] });
-const body = Atkinson_Hyperlegible({ variable: "--font-body", subsets: ["latin"], weight: ["400", "700"] });
+const display = Michroma({ variable: "--font-display", subsets: ["latin"], weight: "400" });
+const body = Outfit({ variable: "--font-body", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Titian: get USDC with the bank app you already use",
   description: "Peer-to-peer USDC on Stellar. Pay a seller by normal bank transfer, prove it with zkTLS, and a Soroban escrow releases your USDC.",
 };
+
+/** A titian is a footbridge: two rails and the planks between them. */
+function Mark() {
+  return (
+    <svg viewBox="0 0 34 22" aria-hidden="true">
+      <path d="M2 6h30M2 16h30M8 6v10M17 6v10M26 6v10" />
+    </svg>
+  );
+}
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -18,21 +27,34 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <header className="top">
           <Link href="/" className="brand" aria-label="Titian home">
-            <svg viewBox="0 0 40 16" aria-hidden="true"><path d="M2 12h36M6 12V8M14 12V8M22 12V8M30 12V8M34 12V8M2 8h36" /></svg>
-            Titian
+            <Mark />
+            titian
           </Link>
-          <nav>
-            <Link href="/">Buy USDC</Link>
-            <Link href="/sell">Sell USDC</Link>
-            <Link href="/wallets">Use from a wallet</Link>
+          <nav aria-label="Main">
+            <Link href="/sell" className="dot">Sell or cash out</Link>
+            <Link href="/wallets" className="dot">Use from a wallet</Link>
+            <Link href="/disputes" className="dot">Disputes</Link>
+            <Link href="/#buy" className="btn">Buy USDC</Link>
           </nav>
         </header>
         <main>{children}</main>
         <footer className="foot">
-          <p>
-            Running on Stellar testnet. Escrow contract{" "}
-            <a href={`${EXPERT}/contract/${CONTRACT_ID}`}>{CONTRACT_ID.slice(0, 6)}…{CONTRACT_ID.slice(-4)}</a>. Prices checked against the Reflector oracle.
-          </p>
+          <div className="foot-inner">
+            <div>
+              <Link href="/" className="brand" aria-label="Titian home">
+                <Mark />
+                titian
+              </Link>
+              <p>
+                Stellar testnet. Escrow contract{" "}
+                <a href={`${EXPERT}/contract/${CONTRACT_ID}`} target="_blank" rel="noreferrer">
+                  {CONTRACT_ID.slice(0, 6)}…{CONTRACT_ID.slice(-4)}
+                </a>
+                . Prices checked against the Reflector oracle.
+              </p>
+            </div>
+            <p className="display">A footbridge between your bank and Stellar</p>
+          </div>
         </footer>
       </body>
     </html>

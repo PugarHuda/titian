@@ -66,7 +66,12 @@ pub fn json_str<'a>(json: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     pat[1 + key.len()..4 + key.len()].copy_from_slice(b"\":\"");
     let start = find_after(json, &pat[..4 + key.len()])?;
     let len = json[start..].iter().position(|&c| c == b'"')?;
-    Some(&json[start..start + len])
+    let v = &json[start..start + len];
+    // an escaped value would be cut at its first \" : refuse it rather than misread it
+    if v.contains(&b'\\') {
+        return None;
+    }
+    Some(v)
 }
 
 /// Parses a decimal like "12", "12.5", "1,234.50" into units of 10^-decimals.

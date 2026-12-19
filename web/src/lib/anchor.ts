@@ -70,7 +70,7 @@ const startedAt = (id: string) => new Date(parseInt(id.split("-")[0], 36)).toISO
 export async function sep24Transaction(id: string, origin: string) {
   const c = await readClient();
   const st = (await c.sep24_status({ caller: anchorKeypair().publicKey(), sep24_ref: txRef(id) })).result as
-    | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; updated: bigint }
+    | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; fee: bigint; disputed: boolean; updated: bigint }
     | undefined;
   const base = {
     id,
@@ -80,14 +80,14 @@ export async function sep24Transaction(id: string, origin: string) {
   };
   if (!st) return { ...base, status: "incomplete" };
   const state = Number(typeof st.state === "number" ? st.state : 0) || ({ Pending: 1, Completed: 2, Cancelled: 3 } as Record<string, number>)[String(st.state)] || 1;
-  const status = state === 2 ? "completed" : state === 3 ? "expired" : "pending_user_transfer_start";
+  const status = state === 2 ? "completed" : state === 3 ? "expired" : st.disputed ? "on_hold" : "pending_user_transfer_start";
   return {
     ...base,
     status,
     amount_in: fmtFiat(st.fiat_due),
-    amount_out: fmtUsdc(st.amount),
-    amount_fee: "0",
-    message: `Titian intent #${st.intent_id}`,
+    amount_out: fmtUsdc(st.amount - st.fee),
+    amount_fee: fmtUsdc(st.fee),
+    message: st.disputed && state === 1 ? `Titian order #${st.intent_id} is in dispute: the arbiter will decide` : `Titian order #${st.intent_id}`,
     ...(state !== 1 ? { completed_at: new Date(Number(st.updated) * 1000).toISOString() } : {}),
   };
 }

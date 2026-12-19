@@ -2,15 +2,16 @@ import { SellForm } from "@/components/SellForm";
 
 export default function Sell() {
   return (
-    <>
+    <div className="page">
       <div className="page-head">
-        <h1>Sell USDC for local currency</h1>
+        <p className="kicker">Sellers and cash-outs</p>
+        <h1>Lock USDC, get paid in your bank</h1>
         <p className="lede">
-          Lock USDC in the escrow and say where you want to be paid. Buyers pay you directly; the contract only releases
-          USDC after it verifies proof that your account received the money.
+          Buyers pay your account directly. The contract only releases your USDC after it verifies a proof that your
+          account received the money, or after you release it yourself.
         </p>
       </div>
       <SellForm />
-    </>
+    </div>
   );
 }

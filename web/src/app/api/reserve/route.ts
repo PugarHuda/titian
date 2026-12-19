@@ -4,6 +4,7 @@
 import { txRef, verifyJwt } from "@/lib/anchor";
 import { fail, json, toStroops } from "@/lib/http";
 import { cancel, contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
+import { readClient } from "@/lib/ramp";
 
 export async function POST(req: Request) {
   const b = await req.json();
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
   const ref = t.txid ? txRef(t.txid) : undefined;
 
   const amount = toStroops(b.amount);
-  if (!amount || amount < 10_000_000n || amount > 500n * 10_000_000n) return fail("amount must be between 1 and 500 USDC");
+  if (!amount || amount < 10_000_000n) return fail("the smallest order is 1 USDC");
+  const limit = BigInt((await (await readClient()).buyer_limit({ recipient })).result);
+  if (amount > limit) return fail(`this account can buy up to ${Number(limit) / 1e7} USDC right now: each completed purchase raises the limit`);
   const tl = await hasUsdcTrustline(recipient);
   if (tl === "no-account") return fail("that Stellar account does not exist yet: fund it first (testnet: friendbot)");
   if (!tl) return fail("that account has no USDC trustline yet: add USDC in your wallet first");
@@ -23,7 +26,7 @@ export async function POST(req: Request) {
   const open = await openIntent(recipient);
   if (open !== null) {
     const o = await intentView(open);
-    if (o.expires <= Date.now() / 1000) {
+    if (o.expires <= Date.now() / 1000 && !o.disputed) {
       await cancel(open);
     } else if ((ref ? ref.toString("hex") : null) === o.sep24Ref) {
       return json({ ...o, resumed: true });

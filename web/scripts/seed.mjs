@@ -3,11 +3,13 @@
 // usage: node scripts/seed.mjs <CONTRACT_ID>
 import fs from "node:fs";
 import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, contract } from "@stellar/stellar-sdk";
+import { sealPayee } from "../src/lib/seal.ts";
 
 const CID = process.argv[2];
 const env = Object.fromEntries(
   fs.readFileSync(new URL("../../.secrets.env", import.meta.url), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)),
 );
+process.env.ANCHOR_SECRET = env.ANCHOR_SECRET; // payee boxes are sealed for the anchor
 const RPC = "https://soroban-testnet.stellar.org";
 const PASS = Networks.TESTNET;
 const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
@@ -43,10 +45,18 @@ await (
       currency_key: b("currency"),
       time_key: b("timestamp"),
       fiat_decimals: 2,
+      threshold: 1,
     },
   })
 ).signAndSend();
 console.log("demo rail registered");
+
+// the protocol fee goes to the admin account, which needs a USDC trustline to receive it
+const adminPub = Keypair.fromSecret(env.ADMIN_SECRET).publicKey();
+if (!(await horizon.loadAccount(adminPub)).balances.some((x) => x.asset_code === "USDC")) {
+  await classic(env.ADMIN_SECRET, [Operation.changeTrust({ asset: USDC })]);
+  console.log("admin USDC trustline added");
+}
 
 const sellers = [
   { secret: env.SELLER_EUR_SECRET, currency: "EUR", payee: "DE89-3704-0044-0532-0130-00", premium: 1.01 },
@@ -64,7 +74,8 @@ for (const s of sellers) {
   const c = await client(s.secret);
   const fair = (await c.fair_price({ currency: s.currency })).result;
   const price = BigInt(Math.round(Number(fair) * s.premium));
-  const tx = await c.create_offer({ seller: pub, amount: 400n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee: b(s.payee) });
+  const { hash, box } = sealPayee(s.payee);
+  const tx = await c.create_offer({ seller: pub, amount: 400n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box });
   const { result } = await tx.signAndSend();
   console.log(`offer ${result} ${s.currency} @ ${Number(price) / 1e7} by ${pub}`);
 }

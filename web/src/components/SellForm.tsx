@@ -8,19 +8,21 @@ import { walletClient } from "@/lib/ramp";
 const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 const USDC = new Asset("USDC", USDC_ISSUER);
 
-type F = typeof import("@stellar/freighter-api");
-async function freighter(): Promise<F> {
-  return import("@stellar/freighter-api");
-}
+type Order = { intentId: number; offerId: number; recipient: string; amount: string; fiatDue: string; currency: string; expires: number; disputed: boolean };
+type Mine = { id: number; currency: string; available: number; price: number };
+
 async function sign(xdr: string, address: string) {
-  const r = await (await freighter()).signTransaction(xdr, { networkPassphrase: PASSPHRASE, address });
+  const r = await (await import("@stellar/freighter-api")).signTransaction(xdr, { networkPassphrase: PASSPHRASE, address });
   if (r.error) throw new Error(String(r.error));
   return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress };
 }
 
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
 export function SellForm() {
   const [addr, setAddr] = useState("");
   const [usdc, setUsdc] = useState<number | null>(null);
+  const [mode, setMode] = useState<"sell" | "cashout">("sell");
   const [currency, setCurrency] = useState("EUR");
   const [fair, setFair] = useState<number | null>(null);
   const [price, setPrice] = useState("");
@@ -29,15 +31,18 @@ export function SellForm() {
   const [payee, setPayee] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
-  const [mine, setMine] = useState<{ id: number; currency: string; available: number; price: number }[]>([]);
+  const [mine, setMine] = useState<Mine[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
     setFair(null);
-    fetch(`/api/fair?c=${currency}`).then((r) => r.json()).then((j) => {
-      setFair(j.fair ?? null);
-      if (j.fair) setPrice((j.fair * 1.01).toFixed(4));
-    });
+    fetch(`/api/fair?c=${currency}`).then((r) => r.json()).then((j) => setFair(j.fair ?? null));
   }, [currency]);
+  // selling earns a small premium; cashing out takes the oracle rate so it fills fast
+  useEffect(() => {
+    if (fair) setPrice((fair * (mode === "sell" ? 1.01 : 1)).toFixed(4));
+  }, [fair, mode]);
 
   async function refresh(a = addr) {
     if (!a) return;
@@ -46,71 +51,91 @@ export function SellForm() {
       const b = acct.balances.find((x) => "asset_code" in x && x.asset_code === "USDC");
       setUsdc(b ? Number(b.balance) : 0);
     } catch { setUsdc(null); }
-    const j = await fetch("/api/offers").then((r) => r.json());
-    setMine((j.offers ?? []).filter((o: { seller: string }) => o.seller === a));
+    const [o, i] = await Promise.all([
+      fetch("/api/offers").then((r) => r.json()),
+      fetch(`/api/intents?seller=${a}`).then((r) => r.json()),
+    ]);
+    setMine((o.offers ?? []).filter((x: { seller: string }) => x.seller === a));
+    setOrders(i.intents ?? []);
+    setNow(Date.now() / 1000);
   }
 
   async function connect() {
-    const r = await (await freighter()).requestAccess();
+    const r = await (await import("@stellar/freighter-api")).requestAccess();
     if (r.error) return setMsg({ ok: false, text: `Freighter: ${r.error}` });
     setAddr(r.address);
     refresh(r.address);
   }
 
-  async function getTestUsdc() {
-    setBusy("swap"); setMsg(null);
+  async function run(label: string, f: () => Promise<{ text: string; hash?: string }>) {
+    setBusy(label); setMsg(null);
     try {
-      const h = new Horizon.Server(HORIZON_URL);
-      const acct = await h.loadAccount(addr);
-      const tb = new TransactionBuilder(acct, { fee: BASE_FEE, networkPassphrase: PASSPHRASE }).setTimeout(120);
-      if (!acct.balances.some((b) => "asset_code" in b && b.asset_code === "USDC")) tb.addOperation(Operation.changeTrust({ asset: USDC }));
-      tb.addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "1500", destination: addr, destAsset: USDC, destAmount: "200" }));
-      const { signedTxXdr } = await sign(tb.build().toXDR(), addr);
-      const res = await h.submitTransaction(TransactionBuilder.fromXDR(signedTxXdr, PASSPHRASE));
-      setMsg({ ok: true, text: "Swapped testnet XLM for 200 USDC on the Stellar DEX.", hash: res.hash });
-      refresh();
-    } catch (e) { setMsg({ ok: false, text: `Swap failed: ${(e as Error).message}` }); }
-    setBusy("");
-  }
-
-  async function createOffer() {
-    setBusy("offer"); setMsg(null);
-    try {
-      const c = await walletClient(addr, (x) => sign(x, addr));
-      const tx = await c.create_offer({
-        seller: addr,
-        amount: BigInt(Math.round(Number(amount) * 1e7)),
-        currency,
-        price_e7: BigInt(Math.round(Number(price) * 1e7)),
-        provider: rail,
-        payee: Buffer.from(payee.trim()),
-      });
-      const sent = await tx.signAndSend();
-      setMsg({ ok: true, text: `Offer #${sent.result} is live. Buyers can see it on the Buy page now.`, hash: sent.sendTransactionResponse?.hash });
+      const r = await f();
+      setMsg({ ok: true, ...r });
       refresh();
     } catch (e) { setMsg({ ok: false, text: friendly(e) }); }
     setBusy("");
   }
 
-  async function withdraw(id: number, available: number) {
-    setBusy(`w${id}`); setMsg(null);
-    try {
-      const c = await walletClient(addr, (x) => sign(x, addr));
-      const sent = await (await c.withdraw({ offer_id: BigInt(id), amount: BigInt(Math.round(available * 1e7)) })).signAndSend();
-      setMsg({ ok: true, text: `Withdrew ${available} USDC from offer #${id}.`, hash: sent.sendTransactionResponse?.hash });
-      refresh();
-    } catch (e) { setMsg({ ok: false, text: friendly(e) }); }
-    setBusy("");
-  }
+  const getTestUsdc = () => run("swap", async () => {
+    const h = new Horizon.Server(HORIZON_URL);
+    const acct = await h.loadAccount(addr);
+    const tb = new TransactionBuilder(acct, { fee: BASE_FEE, networkPassphrase: PASSPHRASE }).setTimeout(120);
+    if (!acct.balances.some((b) => "asset_code" in b && b.asset_code === "USDC")) tb.addOperation(Operation.changeTrust({ asset: USDC }));
+    tb.addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "1500", destination: addr, destAsset: USDC, destAmount: "200" }));
+    const { signedTxXdr } = await sign(tb.build().toXDR(), addr);
+    const res = await h.submitTransaction(TransactionBuilder.fromXDR(signedTxXdr, PASSPHRASE));
+    return { text: "Swapped testnet XLM for 200 USDC on the Stellar DEX.", hash: res.hash };
+  });
+
+  const createOffer = () => run("offer", async () => {
+    const s = await fetch("/api/seal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payee }) }).then((r) => r.json());
+    if (s.error) throw new Error(s.error);
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const tx = await c.create_offer({
+      seller: addr,
+      amount: BigInt(Math.round(Number(amount) * 1e7)),
+      currency,
+      price_e7: BigInt(Math.round(Number(price) * 1e7)),
+      provider: rail,
+      payee_hash: Buffer.from(s.hash, "hex"),
+      payee_box: Buffer.from(s.box, "hex"),
+    });
+    const sent = await tx.signAndSend();
+    return {
+      text: mode === "cashout"
+        ? `Cash-out #${sent.result} is live. When a buyer pays ${Number(amount) * Number(price) > 0 ? (Number(amount) * Number(price)).toFixed(2) : ""} ${currency} into your account and proves it, they get your USDC.`
+        : `Offer #${sent.result} is live. Buyers can see it now.`,
+      hash: sent.sendTransactionResponse?.hash,
+    };
+  });
+
+  const withdraw = (o: Mine) => run(`w${o.id}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.withdraw({ offer_id: BigInt(o.id), amount: BigInt(Math.round(o.available * 1e7)) })).signAndSend();
+    return { text: `Withdrew ${o.available} USDC from offer #${o.id}.`, hash: sent.sendTransactionResponse?.hash };
+  });
+
+  const release = (o: Order) => run(`r${o.intentId}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.seller_release({ intent_id: BigInt(o.intentId) })).signAndSend();
+    return { text: `Released order #${o.intentId} to the buyer.`, hash: sent.sendTransactionResponse?.hash };
+  });
+
+  const dispute = (o: Order) => run(`d${o.intentId}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.dispute({ by: addr, intent_id: BigInt(o.intentId) })).signAndSend();
+    return { text: `Order #${o.intentId} is frozen for the arbiter.`, hash: sent.sendTransactionResponse?.hash };
+  });
 
   const delta = fair && Number(price) ? ((Number(price) - fair) / fair) * 100 : null;
 
   if (!addr) {
     return (
-      <div className="panel" style={{ maxWidth: 560, marginTop: 28 }}>
-        <h2>Connect your seller wallet</h2>
-        <p className="muted">Selling needs a wallet that can sign: install Freighter and switch it to testnet.</p>
-        <button className="btn wide" onClick={connect}>Connect Freighter</button>
+      <div className="panel centered">
+        <h2>Connect your wallet</h2>
+        <p className="sub">Listing USDC needs a wallet that can sign: install Freighter and switch it to testnet.</p>
+        <button className="btn light wide" onClick={connect}>Connect Freighter</button>
         {msg && <p className="err" role="alert">{msg.text}</p>}
       </div>
     );
@@ -119,8 +144,16 @@ export function SellForm() {
   return (
     <div className="two">
       <section className="panel">
-        <h2>New offer</h2>
-        <p className="muted small">Wallet {addr.slice(0, 4)}…{addr.slice(-4)} holds {usdc ?? "–"} USDC.</p>
+        <div className="mode" role="group" aria-label="What you want to do">
+          <button type="button" aria-pressed={mode === "sell"} onClick={() => setMode("sell")}>Sell to buyers</button>
+          <button type="button" aria-pressed={mode === "cashout"} onClick={() => setMode("cashout")}>Cash out to my bank</button>
+        </div>
+        <p className="sub mt">
+          {mode === "sell"
+            ? "Keep USDC on offer and earn a small spread. Buyers pay your account and prove it."
+            : "Turn USDC into money in your bank account. Your USDC is offered at the oracle rate; whoever pays you gets it."}
+        </p>
+        <p className="sub">Wallet {short(addr)} holds {usdc ?? "–"} USDC.</p>
         {usdc !== null && usdc < Number(amount) && (
           <button className="btn ghost" onClick={getTestUsdc} disabled={!!busy}>{busy === "swap" ? "Swapping…" : "Get 200 testnet USDC"}</button>
         )}
@@ -131,53 +164,77 @@ export function SellForm() {
           </select>
         </div>
         <div className="field">
-          <label htmlFor="price">Your price ({currency} per USDC)</label>
-          <input id="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-          <span className="muted small">
-            {fair ? `Reflector rate: ${fair.toFixed(4)}. ${delta !== null ? `You are ${delta.toFixed(1)}% ${delta >= 0 ? "above" : "below"} it; the limit is 3%.` : ""}` : "Loading the oracle rate…"}
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor="amt">USDC to lock</label>
+          <label htmlFor="amt">USDC to {mode === "sell" ? "offer" : "cash out"}</label>
           <input id="amt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="rail">How buyers pay you</label>
+          <label htmlFor="price">Price ({currency} per USDC)</label>
+          <input id="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <span className="hint">
+            {fair ? `Oracle rate ${fair.toFixed(4)}.${delta !== null ? ` You are ${Math.abs(delta).toFixed(1)}% ${delta >= 0 ? "above" : "below"} it; the limit is 3%.` : ""}` : "Loading the oracle rate…"}
+            {Number(amount) > 0 && Number(price) > 0 ? ` You receive ${(Number(amount) * Number(price)).toFixed(2)} ${currency} in total.` : ""}
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="rail">How you get paid</label>
           <select id="rail" value={rail} onChange={(e) => setRail(e.target.value)}>
-            {Object.entries(RAILS).map(([k, r]) => <option key={k} value={k} disabled={k !== "demo"}>{r.label}{k !== "demo" ? " (needs Reclaim provider)" : ""}</option>)}
+            {Object.entries(RAILS).map(([k, r]) => <option key={k} value={k} disabled={k !== "demo"}>{r.label}{k !== "demo" ? " (needs a Reclaim provider)" : ""}</option>)}
           </select>
-          <span className="muted small">{RAILS[rail].hint}</span>
+          <span className="hint">{RAILS[rail].hint}</span>
         </div>
         <div className="field">
           <label htmlFor="payee">Your account on that rail</label>
-          <input id="payee" placeholder="IBAN, PIX key or account id, exactly as the payment app shows it" value={payee} onChange={(e) => setPayee(e.target.value)} />
+          <input id="payee" placeholder="IBAN, PIX key or account id, exactly as the app shows it" value={payee} onChange={(e) => setPayee(e.target.value)} />
+          <span className="hint">Stored on-chain only as a hash. Buyers see it after they reserve.</span>
         </div>
-        <button className="btn wide" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
-          {busy === "offer" ? "Locking USDC…" : `Lock ${amount} USDC and list it`}
+        <button className="btn light wide mt" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
+          {busy === "offer" ? "Locking USDC…" : mode === "sell" ? `Lock ${amount} USDC and list it` : `Cash out ${amount} USDC`}
         </button>
         {msg && (
-          <p className={msg.ok ? "" : "err"} role="status" style={msg.ok ? { marginTop: 14 } : undefined}>
+          <p className={msg.ok ? "okmsg" : "err"} role="status">
             {msg.text} {msg.hash && <a href={`${EXPERT}/tx/${msg.hash}`} target="_blank" rel="noreferrer">View transaction</a>}
           </p>
         )}
       </section>
-      <section className="panel">
-        <h2>Your offers</h2>
-        {mine.length === 0 && <p className="muted">Nothing listed from this wallet yet.</p>}
-        <div className="offers">
-          {mine.map((o) => (
-            <div key={o.id} className="offer" style={{ cursor: "default" }}>
-              <span className="cur-badge">{o.currency}</span>
-              <span>#{o.id}: {o.available} USDC at {o.price.toFixed(4)}</span>
-              <button className="btn ghost" disabled={!!busy} onClick={() => withdraw(o.id, o.available)}>{busy === `w${o.id}` ? "Withdrawing…" : "Withdraw"}</button>
+
+      <div style={{ display: "grid", gap: 24 }}>
+        <section className="panel">
+          <h2>Orders to check</h2>
+          <p className="sub">Buyers who reserved your USDC. Most settle by themselves when the proof arrives.</p>
+          {orders.length === 0 && <p className="sub">No open orders right now.</p>}
+          {orders.map((o) => (
+            <div key={o.intentId} className="order">
+              <div className="top-line">
+                <span>#{o.intentId}: {o.fiatDue} {o.currency} for {Number(o.amount) / 1e7} USDC</span>
+                {o.disputed ? <span className="tag hot">in dispute</span> : <span className="tag">{Math.max(0, Math.round((o.expires - now) / 60))} min left</span>}
+              </div>
+              <span className="hint" style={{ fontSize: "0.8rem", color: "#9ba19f" }}>Buyer {short(o.recipient)}. Check your account before releasing.</span>
+              <div className="actions">
+                <button className="btn light" disabled={!!busy} onClick={() => release(o)}>{busy === `r${o.intentId}` ? "Releasing…" : `${o.fiatDue} ${o.currency} arrived: release`}</button>
+                {!o.disputed && <button className="btn ghost" disabled={!!busy} onClick={() => dispute(o)}>{busy === `d${o.intentId}` ? "Freezing…" : "Dispute"}</button>}
+              </div>
             </div>
           ))}
-        </div>
-        <p className="muted small" style={{ marginTop: 16 }}>
-          USDC reserved by a buyer stays locked until they prove payment or the reservation expires after an hour. Your
-          completed sales build an on-chain record that buyers see next to your offer.
-        </p>
-      </section>
+        </section>
+        <section className="panel">
+          <h2>Your offers</h2>
+          {mine.length === 0 && <p className="sub">Nothing listed from this wallet yet.</p>}
+          {mine.map((o) => (
+            <div key={o.id} className="order">
+              <div className="top-line">
+                <span>#{o.id}: {o.available} USDC at {o.price.toFixed(4)} {o.currency}</span>
+                <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy} onClick={() => withdraw(o)}>
+                  {busy === `w${o.id}` ? "Withdrawing…" : "Withdraw"}
+                </button>
+              </div>
+            </div>
+          ))}
+          <p className="note">
+            Reserved USDC stays locked until the buyer proves payment, you release it, or the hour runs out. Completed sales
+            build an on-chain record buyers see next to your offer.
+          </p>
+        </section>
+      </div>
     </div>
   );
 }

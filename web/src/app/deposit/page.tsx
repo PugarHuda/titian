@@ -8,15 +8,22 @@ export default async function Deposit({ searchParams }: PageProps<"/deposit">) {
   const claims = verifyJwt<{ txid: string }>(token);
   if (!claims?.txid) {
     return (
-      <div className="page-head">
-        <h1>This deposit link has expired</h1>
-        <p className="lede">Start the deposit again from your wallet to get a fresh link.</p>
+      <div className="page">
+        <div className="page-head">
+          <h1>This deposit link has expired</h1>
+          <p className="lede">Start the deposit again from your wallet to get a fresh link.</p>
+        </div>
       </div>
     );
   }
   return (
-    <div style={{ maxWidth: 560, margin: "24px auto 0" }}>
-      <BuyFlow token={token} account={claims.sub} presetAmount={typeof sp.amount === "string" ? sp.amount : undefined} />
+    <div className="page">
+      <BuyFlow
+        token={token}
+        account={claims.sub}
+        presetAmount={typeof sp.amount === "string" ? sp.amount : undefined}
+        presetOffer={typeof sp.offer === "string" ? Number(sp.offer) : undefined}
+      />
     </div>
   );
 }
