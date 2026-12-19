@@ -14,6 +14,8 @@ export async function sponsorTrustline(account: string): Promise<string> {
   // the same key relays every order, so sponsoring never spends below this floor
   const xlm = Number(me.balances.find((x) => x.asset_type === "native")?.balance ?? 0);
   if (xlm < 500) throw new Error("sponsorship is paused: the anchor is keeping its XLM for relaying orders");
+  // the global cap counts reserves actually sponsored on-chain, so unsubmitted requests cost nothing
+  if (me.num_sponsoring >= 4000) throw new Error("sponsorship is paused: the anchor has reached its cap of sponsored entries");
   const b = new TransactionBuilder(me, { fee: String(Number(BASE_FEE) * 10), networkPassphrase: PASSPHRASE })
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: account }));
   if (!exists) b.addOperation(Operation.createAccount({ destination: account, startingBalance: "0" }));
