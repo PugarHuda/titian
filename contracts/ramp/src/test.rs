@@ -400,6 +400,16 @@ fn disputes_freeze_until_the_arbiter_decides() {
     let of = t.ramp.offer(&o);
     assert_eq!((of.available, of.locked), (100 * USDC_UNIT, 0));
 
+    // an arbiter that never rules: after the window, anyone returns it to the seller
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    t.ramp.dispute(&t.buyer, &i);
+    let exp = t.env.ledger().timestamp() + 3600;
+    t.env.ledger().set_timestamp(exp + 7 * 86_400);
+    assert!(t.ramp.try_cancel_intent(&i).is_err());
+    t.env.ledger().set_timestamp(exp + 7 * 86_400 + 1);
+    t.ramp.cancel_intent(&i);
+    assert_eq!(t.ramp.offer(&o).available, 100 * USDC_UNIT);
+
     // a late but valid proof also settles a dispute
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
     let created = t.env.ledger().timestamp();
@@ -414,12 +424,19 @@ fn disputes_freeze_until_the_arbiter_decides() {
 fn buyer_limits_grow_with_history() {
     let t = setup();
     let sealed = Bytes::from_slice(&t.env, b"x");
-    let o = t.ramp.create_offer(&t.seller, &(500 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed);
+    let o = t.ramp.create_offer(&t.seller, &(500 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &sealed);
     assert_eq!(t.ramp.buyer_limit(&t.buyer), 100 * USDC_UNIT);
     let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &(101 * USDC_UNIT), &None);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::OverLimit as u32);
+    // a seller's manual release does not count: no farming limits with a sock-puppet buyer
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
     t.ramp.seller_release(&i);
+    assert_eq!(t.ramp.buyer_limit(&t.buyer), 100 * USDC_UNIT);
+    // a proven purchase does
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    let created = t.env.ledger().timestamp();
+    let ctx = context(i, "0.93", "seller-wise-42", "EUR", "7", created * 1000);
+    t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, created as u32));
     assert_eq!(t.ramp.buyer_limit(&t.buyer), 200 * USDC_UNIT);
     let r = t.ramp.try_set_policy(&101, &t.admin, &t.admin, &USDC_UNIT, &USDC_UNIT);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::FeeTooHigh as u32);

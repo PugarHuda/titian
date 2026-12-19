@@ -75,7 +75,7 @@ for (const s of sellers) {
   const fair = (await c.fair_price({ currency: s.currency })).result;
   const price = BigInt(Math.round(Number(fair) * s.premium));
   const { hash, box } = sealPayee(s.payee);
-  const tx = await c.create_offer({ seller: pub, amount: 400n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box });
+  const tx = await c.create_offer({ seller: pub, amount: 300n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box });
   const { result } = await tx.signAndSend();
   console.log(`offer ${result} ${s.currency} @ ${Number(price) / 1e7} by ${pub}`);
 }

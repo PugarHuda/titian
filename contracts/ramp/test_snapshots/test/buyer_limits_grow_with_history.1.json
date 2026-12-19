@@ -173,7 +173,7 @@
                   "symbol": "wise"
                 },
                 {
-                  "bytes": "2304e88f144ae9318c71b0fb9e0f44bd9e0c6c58fb1b5315a35fd8b4b2a444ab"
+                  "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
                 },
                 {
                   "bytes": "78"
@@ -256,6 +256,37 @@
         }
       ]
     ],
+    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "signal_intent",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
+                },
+                {
+                  "u64": "0"
+                },
+                {
+                  "i128": "10000000"
+                },
+                "void"
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [],
     [],
     []
   ],
@@ -416,6 +447,26 @@
           "data": {
             "contract_data": {
               "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
               "key": "ledger_key_contract_instance",
               "durability": "persistent",
@@ -502,7 +553,7 @@
                       "symbol": "available"
                     },
                     "val": {
-                      "i128": "4990000000"
+                      "i128": "4980000000"
                     }
                   },
                   {
@@ -534,7 +585,7 @@
                       "symbol": "payee_hash"
                     },
                     "val": {
-                      "bytes": "2304e88f144ae9318c71b0fb9e0f44bd9e0c6c58fb1b5315a35fd8b4b2a444ab"
+                      "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
                     }
                   },
                   {
@@ -783,7 +834,7 @@
                       "symbol": "fills"
                     },
                     "val": {
-                      "u32": 1
+                      "u32": 2
                     }
                   },
                   {
@@ -791,10 +842,37 @@
                       "symbol": "volume"
                     },
                     "val": {
-                      "i128": "10000000"
+                      "i128": "20000000"
                     }
                   }
                 ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1036800
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Used"
+                  },
+                  {
+                    "bytes": "ec6378d871a1e37e0ec4e8b89452bdb76f2141ead329167927781acd0434f0f8"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "bool": true
               }
             }
           },
@@ -919,7 +997,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1"
+                        "u64": "2"
                       }
                     },
                     {
@@ -968,7 +1046,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "25000"
+                      "i128": "50000"
                     }
                   },
                   {
@@ -1072,7 +1150,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "9975000"
+                      "i128": "19950000"
                     }
                   },
                   {
@@ -1124,7 +1202,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "4990000000"
+                      "i128": "4980000000"
                     }
                   },
                   {

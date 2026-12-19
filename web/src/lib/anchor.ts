@@ -25,7 +25,9 @@ export function signJwt(claims: Record<string, unknown>, ttlSec: number, iss: st
   return `${head}.${body}.${b64u(hmac(`${head}.${body}`))}`;
 }
 
-export function verifyJwt<T = Record<string, unknown>>(token: string | null | undefined): (T & { sub: string; exp: number }) | null {
+/** Checks signature and expiry. `typ` separates token kinds: session tokens have none, and a
+ *  SEP-38 quote id (`typ: "quote"`) is only accepted where a quote is expected, never as a login. */
+export function verifyJwt<T = Record<string, unknown>>(token: string | null | undefined, typ?: "quote"): (T & { sub: string; exp: number }) | null {
   if (!token) return null;
   const [h, b, s] = token.replace(/^Bearer\s+/i, "").split(".");
   if (!h || !b || !s) return null;
@@ -33,6 +35,7 @@ export function verifyJwt<T = Record<string, unknown>>(token: string | null | un
   const got = Buffer.from(s, "base64url");
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   const c = JSON.parse(Buffer.from(b, "base64url").toString());
+  if (c.typ !== typ) return null;
   return c.exp > Date.now() / 1000 ? c : null;
 }
 

@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   if (!p) return fail(`no seller is offering USDC for ${cur} right now`, 404);
   const expires_at = new Date(Date.now() + TTL * 1000).toISOString();
   const quote = { expires_at, sell_asset: b.sell_asset, buy_asset: USDC_ASSET, ...p };
-  const id = signJwt({ sub: auth.sub, quote }, TTL, originOf(req));
+  const id = signJwt({ sub: auth.sub, typ: "quote", quote }, TTL, originOf(req));
   return json({ id, ...quote, offerId: undefined });
 }
 

@@ -8,7 +8,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CCD4B3DD6RDT6Q5DT4CISZ2SQBVP52HRVKJNI6DQARQB4C4ZJ6ED46JE`](https://stellar.expert/explorer/testnet/contract/CCD4B3DD6RDT6Q5DT4CISZ2SQBVP52HRVKJNI6DQARQB4C4ZJ6ED46JE)
+- Escrow contract: [`CDW2RVDLKHDBUPT6SE5VQF4CHKM5U6TJWJPY3WMMEX7J7GSCABXQZ2F4`](https://stellar.expert/explorer/testnet/contract/CDW2RVDLKHDBUPT6SE5VQF4CHKM5U6TJWJPY3WMMEX7J7GSCABXQZ2F4)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -79,8 +79,8 @@ on-chain digest matches what Reclaim attestors actually sign.
 | Rules pinned per offer | An offer stores the attestors, threshold and field names it was listed with. A new rail config, or a stolen admin key, cannot release existing escrow. Test: `admin_cannot_swap_attestors_under_an_offer`. |
 | Private payee | The seller's IBAN / PIX key is not on-chain in the clear. The offer stores `keccak256(payee)`, which the contract matches against the proof, plus the payee sealed with AES-256-GCM for the anchor. The anchor reveals it only to the buyer who reserved. |
 | `seller_release` | If the proof service is down, the seller confirms the money arrived and releases the USDC by hand. |
-| `dispute` / `resolve` | The buyer (through the anchor), the caller or the seller freezes an open order. It cannot expire while frozen. The arbiter can only send it to the buyer or back to the seller, and a late valid proof still settles it. Open disputes are public at `/disputes`. |
-| Buyer limits | A new account can reserve up to 100 USDC. Each completed purchase adds 100, up to 1,000. This bounds how much liquidity one fresh account can lock without paying. |
+| `dispute` / `resolve` | The buyer (through the anchor), the caller or the seller freezes an open order. The arbiter can only send it to the buyer or back to the seller, and a late valid proof still settles it. If the arbiter has not ruled 7 days after expiry, anyone can return it to the seller, so a dispute cannot freeze liquidity forever. Open disputes are public at `/disputes`. |
+| Buyer limits | A new account can reserve up to 100 USDC. Each purchase settled by a proof or by the arbiter adds 100, up to 1,000. A seller's manual release does not count, so a seller cannot raise a sock-puppet buyer's limit. This bounds how much liquidity one fresh account can lock without paying. |
 | Protocol fee | 0.25% of released USDC, capped at 1% in the contract. If the fee cannot be delivered (say `fee_to` loses its trustline), it is waived, so nothing the admin does can block a buyer's release. |
 | Oracle average | The ±3% band uses the mean of the last 5 Reflector records (`prices`), so one bad tick cannot move it. Test: `price_band_enforced` uses a 5.00 outlier as the last tick. |
 | Parser property tests | `parse_decimal` and the JSON field reader are checked against thousands of generated inputs, with `serde_json` as the reference. Escaped values are refused rather than misread. |

@@ -65,6 +65,9 @@ pub enum Error {
 
 /// Highest protocol fee the admin can ever set: 1%.
 const MAX_FEE_BPS: u32 = 100;
+/// How long the arbiter has to rule after a disputed intent's expiry. After that anyone may
+/// cancel it back to the seller, so a dispute cannot freeze liquidity forever.
+const DISPUTE_WINDOW: u64 = 7 * 86_400;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -352,13 +355,17 @@ fn bump_rep(env: &Env, key: Key, amount: i128) {
 /// Pays out an intent to its buyer: fee to the protocol, the rest to the recipient.
 /// If the fee cannot be delivered (say `fee_to` lost its USDC trustline), the fee is waived:
 /// nothing the admin does can block a buyer's release.
-fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes) {
+/// `proven`: settled by a proof or the arbiter. Only those count toward the buyer's limit, so a
+/// seller releasing to a sock-puppet buyer cannot farm limits.
+fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool) {
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
     o.locked -= i.amount;
     save(env, &Key::Offer(i.offer_id), &o);
     close(env, intent_id, i);
     bump_rep(env, Key::Rep(o.seller.clone()), i.amount);
-    bump_rep(env, Key::Buyer(i.recipient.clone()), i.amount);
+    if proven {
+        bump_rep(env, Key::Buyer(i.recipient.clone()), i.amount);
+    }
     let c = cfg(env);
     let t = token::Client::new(env, &c.usdc);
     let me = env.current_contract_address();
@@ -609,10 +616,10 @@ impl Ramp {
     }
 
     /// The caller may cancel any time; anyone may cancel after expiry. A disputed intent
-    /// waits for the arbiter instead.
+    /// waits for the arbiter, for up to DISPUTE_WINDOW past its expiry.
     pub fn cancel_intent(env: Env, intent_id: u64) {
         let i: Intent = load(&env, &Key::Intent(intent_id));
-        if i.disputed {
+        if i.disputed && env.ledger().timestamp() <= i.expires + DISPUTE_WINDOW {
             panic_with_error!(&env, Error::Disputed);
         }
         if env.ledger().timestamp() <= i.expires {
@@ -627,7 +634,7 @@ impl Ramp {
         let i: Intent = load(&env, &Key::Intent(intent_id));
         let o: Offer = load(&env, &Key::Offer(i.offer_id));
         o.seller.require_auth();
-        settle(&env, intent_id, &i, Bytes::from_slice(&env, b"seller"));
+        settle(&env, intent_id, &i, Bytes::from_slice(&env, b"seller"), false);
     }
 
     /// The buyer (or the anchor acting for them) says they paid but cannot prove it, or the
@@ -656,7 +663,7 @@ impl Ramp {
             panic_with_error!(&env, Error::NotDisputed);
         }
         if to_buyer {
-            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"arbiter"));
+            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"arbiter"), true);
         } else {
             unwind(&env, intent_id, &i);
         }
@@ -725,7 +732,7 @@ impl Ramp {
             panic_with_error!(&env, Error::PaymentAlreadyUsed);
         }
         save(&env, &Key::Used(nullifier), &true);
-        settle(&env, intent_id, &i, Bytes::from_slice(&env, pid));
+        settle(&env, intent_id, &i, Bytes::from_slice(&env, pid), true);
     }
 
     // ---- views ----
