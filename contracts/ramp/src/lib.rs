@@ -849,7 +849,10 @@ impl Ramp {
         party(&env, &by, &i, &o);
         let key = Key::Evidence(intent_id);
         let mut list: Vec<Evidence> = env.storage().persistent().get(&key).unwrap_or(Vec::new(&env));
-        if note.is_empty() || note.len() > MAX_NOTE || list.len() >= MAX_EVIDENCE {
+        // each side gets half the slots, so one side cannot fill the list and silence the other
+        let seller_side = by == o.seller;
+        let mine = list.iter().filter(|e| (e.by == o.seller) == seller_side).count() as u32;
+        if note.is_empty() || note.len() > MAX_NOTE || mine >= MAX_EVIDENCE / 2 {
             panic_with_error!(&env, Error::FieldTooLarge);
         }
         list.push_back(Evidence { by: by.clone(), note, at: env.ledger().timestamp() });

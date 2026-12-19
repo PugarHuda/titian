@@ -581,6 +581,13 @@ fn parties_can_attach_evidence() {
     assert_eq!(t.ramp.try_add_evidence(&t.buyer, &i, &long).unwrap_err().unwrap().get_code(), Error::FieldTooLarge as u32);
     let ev = t.ramp.evidence(&i);
     assert_eq!((ev.len(), ev.get(1).unwrap().by), (2, t.seller.clone()));
+    // the seller cannot use up the buyer's slots
+    for _ in 0..3 {
+        t.ramp.add_evidence(&t.seller, &i, &Bytes::from_slice(&t.env, b"more"));
+    }
+    let r = t.ramp.try_add_evidence(&t.seller, &i, &Bytes::from_slice(&t.env, b"more"));
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::FieldTooLarge as u32);
+    t.ramp.add_evidence(&t.buyer, &i, &Bytes::from_slice(&t.env, b"still heard"));
 }
 
 #[test]

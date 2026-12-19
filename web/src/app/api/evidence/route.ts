@@ -1,7 +1,7 @@
 // Dispute evidence and panel votes. GET is public (the panel and both parties read it);
 // POST adds a buyer's note through the anchor, signed in with SEP-10.
 import { verifyJwt } from "@/lib/anchor";
-import { fail, json } from "@/lib/http";
+import { fail, ipOf, json, limited } from "@/lib/http";
 import { readClient } from "@/lib/ramp";
 import { addEvidence, contractError, intentView } from "@/lib/relay";
 
@@ -20,6 +20,7 @@ export async function POST(req: Request) {
   const b = await req.json();
   const t = verifyJwt(b.token);
   if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
+  if (limited(`ev:${ipOf(req)}`, 10, 600)) return fail("too many notes: try again in a few minutes", 429);
   const note = String(b.note ?? "").trim();
   if (!note || Buffer.byteLength(note) > 512) return fail("write a note of up to 512 bytes");
   try {

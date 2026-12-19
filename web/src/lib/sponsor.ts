@@ -10,7 +10,11 @@ export async function sponsorTrustline(account: string): Promise<string> {
   const anchor = anchorKeypair();
   const exists = await horizon.loadAccount(account).then((a) => a, () => null);
   if (exists?.balances.some((b) => "asset_code" in b && b.asset_code === "USDC")) throw new Error("already has a USDC trustline");
-  const b = new TransactionBuilder(await horizon.loadAccount(anchor.publicKey()), { fee: String(Number(BASE_FEE) * 10), networkPassphrase: PASSPHRASE })
+  const me = await horizon.loadAccount(anchor.publicKey());
+  // the same key relays every order, so sponsoring never spends below this floor
+  const xlm = Number(me.balances.find((x) => x.asset_type === "native")?.balance ?? 0);
+  if (xlm < 500) throw new Error("sponsorship is paused: the anchor is keeping its XLM for relaying orders");
+  const b = new TransactionBuilder(me, { fee: String(Number(BASE_FEE) * 10), networkPassphrase: PASSPHRASE })
     .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: account }));
   if (!exists) b.addOperation(Operation.createAccount({ destination: account, startingBalance: "0" }));
   const tx = b

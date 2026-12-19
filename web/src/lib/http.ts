@@ -45,4 +45,7 @@ export function limited(key: string, max: number, windowSec: number): boolean {
   hits.set(key, recent);
   return over;
 }
-export const ipOf = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
+// Vercel sets x-real-ip itself and overwrites x-forwarded-for, so neither can be spoofed there.
+// Behind another proxy, use the hop that proxy appends instead.
+export const ipOf = (req: Request) =>
+  req.headers.get("x-real-ip")?.trim() || req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
