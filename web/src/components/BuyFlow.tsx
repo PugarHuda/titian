@@ -2,6 +2,7 @@
 
 import { connectWallet, signWith } from "@/lib/wallet";
 import { useEffect, useMemo, useState } from "react";
+import { TamperPanel } from "./TamperPanel";
 import { Steps } from "./Bridge";
 import { useT } from "./Lang";
 import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
@@ -481,6 +482,7 @@ export function BuyFlow({
                   <p className="note">
                     On testnet the bank is simulated: a test attestor signs the transfer record in the format Reclaim attestors use, and the contract verifies it the same way.
                   </p>
+                  {step === 1 && <TamperPanel intentId={intent.intentId} />}
                 </>
               ) : (
                 <button className="btn light wide" disabled={!!busy} onClick={proveReclaim}>

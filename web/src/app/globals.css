@@ -338,3 +338,10 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 .lang button[aria-pressed="true"] { border-color: var(--line); color: var(--ink); }
 .lang button:focus-visible { outline: 2px solid var(--ember); }
 .compare { font-size: 0.85rem; background: rgba(255, 122, 61, 0.12); border-left: 3px solid var(--ember); padding: 8px 10px; margin: 8px 0; }
+.tamper { margin-top: 4px; }
+.attacks { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.attacks li { display: grid; grid-template-columns: minmax(0, 11rem) 1fr; gap: 10px; align-items: center; }
+.attacks .btn { padding: 8px 10px; font-size: 0.8rem; width: 100%; }
+.attacks .rejected { font-size: 0.8rem; color: #ff8a5c; }
+.attacks .rejected::before { content: "✕ "; font-weight: 700; }
+@media (max-width: 520px) { .attacks li { grid-template-columns: 1fr; } }

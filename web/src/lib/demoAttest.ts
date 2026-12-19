@@ -28,18 +28,21 @@ export async function signDemoClaim(p: {
   amount: string;
   currency: string;
   recipient: string;
+  /** Tamper demo only: sign the claim for another order, or with an older payment time. */
+  contextMessage?: string;
+  paidAt?: number;
 }): Promise<ProofArg> {
   const key = process.env.DEMO_ATTESTOR_KEY;
   const providerHash = process.env.DEMO_PROVIDER_HASH;
   if (!key || !providerHash) throw new Error("demo attestor not configured");
   const paymentId = hexlify(randomBytes(8)).slice(2);
-  const now = Math.floor(Date.now() / 1000);
+  const now = p.paidAt ?? Math.floor(Date.now() / 1000);
   const claim = {
     provider: "http",
     parameters: canonical({ method: "GET", url: `https://bank.titian.demo/api/transfers/${paymentId}` }),
     context: canonical({
       contextAddress: "0x0",
-      contextMessage: String(p.intentId),
+      contextMessage: p.contextMessage ?? String(p.intentId),
       extractedParameters: { amount: p.amount, currency: p.currency, paymentId, recipient: p.recipient, timestamp: String(now) },
       providerHash,
     }),
