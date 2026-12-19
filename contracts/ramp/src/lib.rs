@@ -69,6 +69,7 @@ pub enum Error {
     Paused = 32,
     StakeTooLow = 33,
     JurorBusy = 34,
+    PoolFull = 35,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -89,6 +90,10 @@ const STRIKE_WINDOW: u64 = 86_400;
 const REMIT_TTL: u64 = 2 * 86_400;
 /// Members drawn per dispute.
 const PANEL_SIZE: u32 = 3;
+/// Largest juror pool. A dispute reads and writes every pool juror's entry (see `draw_panel`),
+/// so the pool must stay well under Soroban's per-transaction entry limits, or anyone could
+/// stake enough small accounts to make every dispute fail.
+const MAX_POOL: u32 = 30;
 /// A new juror is drawn only after sitting in the pool this long, so nobody can join right
 /// before disputing their own order and hope to judge it. Testnet value; production wants days.
 const JUROR_WARMUP: u64 = 3_600;
@@ -585,8 +590,8 @@ fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
             // The PRNG seed differs between simulation and execution, so the jurors drawn do
             // too. Writing every eligible entry keeps the write footprint the same either way;
             // otherwise the real draw can write an entry the simulation only read, and fail.
-            // ponytail: one write per eligible juror; with a large pool, move `cases` out of
-            // Juror into the panel record.
+            // ponytail: one write per eligible juror, bounded by MAX_POOL. For a bigger pool,
+            // move `cases` out of Juror into the panel record.
             save(env, &Key::Juror(a.clone()), &j);
             eligible.push_back(a);
             weights.push_back(j.stake.max(1) as u64);
@@ -1196,9 +1201,13 @@ impl Ramp {
         if env.storage().persistent().has(&jk) {
             panic_with_error!(&env, Error::JurorBusy);
         }
+        let pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
+        if pool.len() >= MAX_POOL {
+            panic_with_error!(&env, Error::PoolFull);
+        }
         token::Client::new(&env, &c.usdc).transfer(&who, &env.current_contract_address(), &stake);
         save(&env, &jk, &Juror { stake, cases: 0, since: env.ledger().timestamp() });
-        let mut pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
+        let mut pool = pool;
         pool.push_back(who);
         save(&env, &Key::Pool, &pool);
     }

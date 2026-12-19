@@ -755,6 +755,15 @@ fn staked_jurors_are_drawn_for_disputes() {
     t.ramp.leave_panel(&t.seller);
     sac.mint(&t.seller, &(10 * USDC_UNIT));
     assert_eq!(t.ramp.try_join_panel(&t.seller, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+    // the pool is capped, so a dispute's footprint (every pool juror) stays within limits
+    while t.ramp.pool().len() < 30 {
+        let j = Address::generate(&t.env);
+        sac.mint(&j, &(10 * USDC_UNIT));
+        t.ramp.join_panel(&j, &(10 * USDC_UNIT));
+    }
+    let extra = Address::generate(&t.env);
+    sac.mint(&extra, &(10 * USDC_UNIT));
+    assert_eq!(t.ramp.try_join_panel(&extra, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::PoolFull as u32);
 }
 
 #[test]

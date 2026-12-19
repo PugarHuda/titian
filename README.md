@@ -10,7 +10,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDZGO423SRZ7GRACFFB4F6ULQC5OZOYSP6NZQCORH7UH2SH4WUN3MGWY`](https://stellar.expert/explorer/testnet/contract/CDZGO423SRZ7GRACFFB4F6ULQC5OZOYSP6NZQCORH7UH2SH4WUN3MGWY)
+- Escrow contract: [`CBFPQDK5AD23O4AC6LRD5DOMW3GXANLXG4EQ7YDOWPGLMPAJN43YPCEZ`](https://stellar.expert/explorer/testnet/contract/CBFPQDK5AD23O4AC6LRD5DOMW3GXANLXG4EQ7YDOWPGLMPAJN43YPCEZ)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
