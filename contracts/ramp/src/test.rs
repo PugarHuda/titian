@@ -722,22 +722,34 @@ fn staked_jurors_are_drawn_for_disputes() {
     }
     t.ramp.join_panel(&t.seller, &(10 * USDC_UNIT));
     t.ramp.set_policy(&25, &t.admin, &vec![&t.env, t.admin.clone()], &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 3_601);
+    // someone who joins right before the dispute is not drawn for it
+    let late = Address::generate(&t.env);
+    sac.mint(&late, &(10 * USDC_UNIT));
+    t.ramp.join_panel(&late, &(10 * USDC_UNIT));
     let o = offer(&t);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.dispute(&t.buyer, &i);
     let panel = t.ramp.panel(&i);
     // three staked jurors, never the seller in the dispute, not the admin while the pool suffices
     assert_eq!(panel.len(), 3);
-    assert!(!panel.contains(&t.seller) && !panel.contains(&t.admin));
+    assert!(!panel.contains(&t.seller) && !panel.contains(&t.admin) && !panel.contains(&late));
     assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
     // a juror on an open case cannot take the stake and run
     let j0 = panel.get(0).unwrap();
     assert_eq!(t.ramp.try_leave_panel(&j0).unwrap_err().unwrap().get_code(), Error::JurorBusy as u32);
+    // one juror votes against the ruling: 10% of their stake goes to the two who carried it
+    let dissent = panel.get(2).unwrap();
+    t.ramp.vote(&dissent, &i, &false);
     t.ramp.vote(&j0, &i, &true);
     t.ramp.vote(&panel.get(1).unwrap(), &i, &true);
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT) + USDC_UNIT);
+    assert_eq!(t.ramp.juror(&dissent).unwrap().stake, 9 * USDC_UNIT);
+    assert_eq!(t.ramp.juror(&panel.get(1).unwrap()).unwrap().stake, 10 * USDC_UNIT + USDC_UNIT / 2);
+    let tot = t.ramp.totals();
+    assert_eq!((tot.orders, tot.settled, tot.disputes, tot.volume), (1, 1, 1, 10 * USDC_UNIT));
     t.ramp.leave_panel(&j0);
-    assert_eq!(t.usdc.balance(&j0), 10 * USDC_UNIT);
+    assert_eq!(t.usdc.balance(&j0), 10 * USDC_UNIT + USDC_UNIT / 2);
     assert!(!t.ramp.pool().contains(&j0));
     // the seller lost: no more panel seats for them once they leave
     t.ramp.leave_panel(&t.seller);

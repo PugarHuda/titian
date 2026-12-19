@@ -3,6 +3,7 @@
 import { connectWallet, signWith } from "@/lib/wallet";
 import { useEffect, useMemo, useState } from "react";
 import { Steps } from "./Bridge";
+import { useT } from "./Lang";
 import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
 import { payQr } from "@/lib/payQr";
 
@@ -17,6 +18,11 @@ type Intent = {
 type Evidence = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] } };
 
 const fits = (o: OfferRow, want: number) => o.available >= want && want >= o.min && (!o.max || want <= o.max);
+
+const FEE = 0.0025; // protocol fee, taken once when the first leg settles
+// ponytail: fixed reference figure, the World Bank's global average for sending $200 (~6.5%
+// in recent quarters); fetch per corridor from their RPW data if this needs to be exact
+const TYPICAL_COST = 0.065;
 
 /** Payout legs a remittance can end in, and what the recipient's account looks like there. */
 const PAYOUT_CURRENCIES = ["BRL", "MXN", "ARS", "EUR", "GBP", "CHF", "CAD", "THB"];
@@ -83,6 +89,7 @@ function Amount({ value, unit }: { value: number; unit: string }) {
 export function BuyFlow({
   token, account: fixedAccount, presetAmount, presetOffer, hero,
 }: { token?: string; account?: string; presetAmount?: string; presetOffer?: number; hero?: boolean }) {
+  const t = useT();
   const [offers, setOffers] = useState<OfferRow[] | null>(null);
   const [feeBps, setFeeBps] = useState(25);
   const [currency, setCurrency] = useState("");
@@ -143,6 +150,12 @@ export function BuyFlow({
   // any currency the Reflector forex feed prices can be the payout leg
   const payoutChoices = PAYOUT_CURRENCIES.filter((c) => c !== currency);
   const payoutCur = payoutChoices.includes(payout) ? payout : payoutChoices[0] ?? "";
+  const [payoutFair, setPayoutFair] = useState<number | null>(null);
+  useEffect(() => {
+    if (!remit || !payoutCur) return;
+    setPayoutFair(null);
+    fetch(`/api/fair?c=${payoutCur}`).then((r) => r.json()).then((r) => setPayoutFair(r.fair ?? null), () => {});
+  }, [remit, payoutCur]);
 
   async function connectWalletAndSignIn() {
     setErr("");
@@ -286,7 +299,7 @@ export function BuyFlow({
           </div>
           <Amount value={shownUsdc} unit="USDC" />
           <div className="delta">
-            {step === 4 ? (intent?.onward ? `Now a ${intent.onward} cash-out offer` : "Released to your wallet") : offer ? `${offer.price.toFixed(4)} ${offer.currency} per USDC, ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}% vs oracle` : "Loading sellers…"}
+            {step === 4 ? (intent?.onward ? `Now a ${intent.onward} cash-out offer` : t("Released to your wallet")) : offer ? `${offer.price.toFixed(4)} ${offer.currency} per USDC, ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}% vs oracle` : t("Loading sellers…")}
           </div>
         </div>
         <Steps step={step === 3 ? 2 : step} />
@@ -313,22 +326,22 @@ export function BuyFlow({
               </div>
 
               <div className="mode" role="group" aria-label="Who receives">
-                <button type="button" aria-pressed={!remit} onClick={() => setRemit(false)}>USDC to my wallet</button>
-                <button type="button" aria-pressed={remit} onClick={() => setRemit(true)}>Send to someone&apos;s bank</button>
+                <button type="button" aria-pressed={!remit} onClick={() => setRemit(false)}>{t("USDC to my wallet")}</button>
+                <button type="button" aria-pressed={remit} onClick={() => setRemit(true)}>{t("Send to someone's bank")}</button>
               </div>
 
               {currencies.length > 1 && (
                 <div className="cur-tabs" role="group" aria-label="Currency you pay with">
                   {currencies.map((c) => (
                     <button key={c} type="button" aria-pressed={c === currency} onClick={() => { setCurrency(c); setOfferId(null); setShowAll(false); }}>
-                      Pay in {c}
+                      {t("Pay in {c}", { c })}
                     </button>
                   ))}
                 </div>
               )}
 
               <div className="list" role="group" aria-label="Sellers">
-                {offers === null && <p className="sub mt">Loading sellers from the contract…</p>}
+                {offers === null && <p className="sub mt">{t("Loading sellers from the contract…")}</p>}
                 {offers?.length === 0 && <p className="sub mt">No seller has USDC listed right now. List some on the Sell page.</p>}
                 {(showAll ? inCur : offer ? [offer] : []).map((o) => (
                   <button key={o.id} type="button" className="item" aria-pressed={o.id === offer?.id} onClick={() => setOfferId(o.id)}>
@@ -364,11 +377,26 @@ export function BuyFlow({
                     and the first {payoutCur} buyer pays your recipient directly. If nobody buys within 2 days, anyone can refund it to you.
                   </p>
                   <div className="field">
-                    <label htmlFor="po-cur">They receive</label>
+                    <label htmlFor="po-cur">{t("They receive")}</label>
                     <select id="po-cur" value={payoutCur} onChange={(e) => setPayout(e.target.value)}>
                       {payoutChoices.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
+                  {offer && payoutFair && want > 0 && (() => {
+                    // what the money is worth at mid-market, against what the recipient gets here
+                    const paid = want * offer.price;
+                    const mid = (paid / offer.fair) * payoutFair;
+                    const here = want * (1 - FEE) * payoutFair;
+                    const cost = 1 - here / mid;
+                    const typical = mid * (1 - TYPICAL_COST);
+                    return (
+                      <p className="compare">
+                        They get about <b>{here.toFixed(2)} {payoutCur}</b> for your {paid.toFixed(2)} {currency}: {(cost * 100).toFixed(1)}% all in.
+                        At the global average cost of sending money ({(TYPICAL_COST * 100).toFixed(1)}%, World Bank Remittance Prices
+                        Worldwide) they would get about {typical.toFixed(2)}, so {(here - typical).toFixed(2)} {payoutCur} less.
+                      </p>
+                    );
+                  })()}
                   <div className="field">
                     <label htmlFor="po-to">Their {PAYEE[payoutCur]?.label ?? "bank account"}</label>
                     <input id="po-to" value={payoutTo} placeholder={PAYEE[payoutCur]?.example ?? "account number"} onChange={(e) => setPayoutTo(e.target.value)} />
@@ -378,10 +406,10 @@ export function BuyFlow({
 
               {!fixedAccount && !session && (
                 <>
-                  <p className="sub mt">Sign in so the USDC can only go to an account you control.</p>
+                  <p className="sub mt">{t("Sign in so the USDC can only go to an account you control.")}</p>
                   <div className="signin">
-                    <button type="button" className="btn light plain" onClick={connectWalletAndSignIn}>Connect a wallet</button>
-                    <button type="button" className="btn ghost plain" disabled={making} onClick={makeTestWallet}>{making ? "Creating…" : "Test wallet"}</button>
+                    <button type="button" className="btn light plain" onClick={connectWalletAndSignIn}>{t("Connect a wallet")}</button>
+                    <button type="button" className="btn ghost plain" disabled={making} onClick={makeTestWallet}>{making ? t("Creating…") : t("Test wallet")}</button>
                   </div>
                 </>
               )}
@@ -397,7 +425,7 @@ export function BuyFlow({
               )}
 
               <button className="btn light wide mt" disabled={!!busy || making || !offer || !account || !session || want <= 0 || (remit && (!payoutCur || payoutTo.trim().length < 3))} onClick={reserve}>
-                {busy === "reserve" ? "Reserving on-chain…" : remit ? `Reserve ${want || 0} USDC to send` : `Reserve ${want || 0} USDC`}
+                {busy === "reserve" ? t("Reserving on-chain…") : t(remit ? "Reserve {n} USDC to send" : "Reserve {n} USDC", { n: want || 0 })}
               </button>
               <p className="note">
                 {(feeBps / 100).toFixed(2)}% fee, taken in USDC. The price is checked against the Reflector oracle when you reserve.
@@ -420,13 +448,13 @@ export function BuyFlow({
                 </p>
               )}
               <div className="pay-card">
-                <span>Send exactly</span>
+                <span>{t("Send exactly")}</span>
                 <div className="big">{intent.fiatDue} {intent.currency}</div>
                 <dl>
                   <dt>To</dt><dd>{intent.payee || "ask the anchor: account unavailable"}</dd>
-                  <dt>With</dt><dd>{isDemo ? "Titian Demo Bank (simulated)" : intent.rail}</dd>
-                  <dt>Order</dt><dd>#{intent.intentId}</dd>
-                  {intent.onward && <><dt>Then</dt><dd>paid out in {intent.onward} to your recipient</dd></>}
+                  <dt>{t("With")}</dt><dd>{isDemo ? "Titian Demo Bank (simulated)" : intent.rail}</dd>
+                  <dt>{t("Order")}</dt><dd>#{intent.intentId}</dd>
+                  {intent.onward && <><dt>{t("Then")}</dt><dd>paid out in {intent.onward} to your recipient</dd></>}
                 </dl>
                 {intent.payee && <PayQr currency={intent.currency} payee={intent.payee} amount={intent.fiatDue} order={intent.intentId} />}
               </div>
@@ -441,14 +469,14 @@ export function BuyFlow({
                   <label htmlFor="ev" className="k">Add a note for the panel (public on-chain: a bank reference, the time you paid, a receipt&apos;s sha256)</label>
                   <textarea id="ev" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
                   <button type="button" className="btn ghost plain" disabled={!!busy || !note.trim()} onClick={sendNote}>
-                    {busy === "dispute" ? "Recording…" : "Add note"}
+                    {busy === "dispute" ? t("Recording…") : t("Add note")}
                   </button>
                 </div>
               )}
               {isDemo ? (
                 <>
                   <button className="btn light wide" disabled={!!busy} onClick={proveDemo}>
-                    {busy === "prove" ? "Verifying the proof on Stellar…" : `Send ${intent.fiatDue} ${intent.currency} and prove it`}
+                    {busy === "prove" ? t("Verifying the proof on Stellar…") : t("Send {a} {c} and prove it", { a: intent.fiatDue, c: intent.currency })}
                   </button>
                   <p className="note">
                     On testnet the bank is simulated: a test attestor signs the transfer record in the format Reclaim attestors use, and the contract verifies it the same way.
@@ -456,12 +484,12 @@ export function BuyFlow({
                 </>
               ) : (
                 <button className="btn light wide" disabled={!!busy} onClick={proveReclaim}>
-                  {busy === "prove" ? "Waiting for your Reclaim proof…" : "I've paid: prove it with Reclaim"}
+                  {busy === "prove" ? t("Waiting for your Reclaim proof…") : t("I've paid: prove it with Reclaim")}
                 </button>
               )}
               {step === 1 && session && (
                 <button type="button" className="linkish" disabled={!!busy} onClick={openDispute}>
-                  {busy === "dispute" ? "Freezing the order…" : "I paid but the proof fails: open a dispute"}
+                  {busy === "dispute" ? t("Freezing the order…") : t("I paid but the proof fails: open a dispute")}
                 </button>
               )}
             </>
@@ -473,7 +501,7 @@ export function BuyFlow({
               {intent.onward ? (
                 <p className="sub">
                   Paid. The USDC is now a {intent.onward} cash-out offer in your name at the oracle rate, and the next {intent.onward} buyer
-                  pays your recipient. <a href={`/r/${intent.intentId}`}>Track it</a>, and share that link with your recipient. Checked on-chain:
+                  pays your recipient. <a href={`/r/${intent.intentId}`}>{t("Track it")}</a>, and share that link with your recipient. Checked on-chain:
                 </p>
               ) : (
                 <p className="sub">The escrow released your USDC{usdc(intent.fee) > 0 ? ` (fee ${usdc(intent.fee)} USDC)` : ""}. Checked on-chain:</p>
@@ -487,19 +515,19 @@ export function BuyFlow({
               </ul>
               {result?.hash && (
                 <p className="mt">
-                  <a href={`${EXPERT}/tx/${result.hash}`} target="_blank" rel="noreferrer" className="dot">See the settlement on Stellar Expert</a>
+                  <a href={`${EXPERT}/tx/${result.hash}`} target="_blank" rel="noreferrer" className="dot">{t("See the settlement on Stellar Expert")}</a>
                 </p>
               )}
               {result?.context && (
                 <details>
-                  <summary>Show the signed transfer record</summary>
+                  <summary>{t("Show the signed transfer record")}</summary>
                   <pre>{JSON.stringify(JSON.parse(result.context), null, 2)}</pre>
                 </details>
               )}
               {token ? (
                 <p className="note">You can close this window. Your wallet will show the deposit as completed.</p>
               ) : (
-                <button className="btn ghost wide mt" onClick={() => { setStep(0); setIntent(null); setResult(null); }}>Buy more</button>
+                <button className="btn ghost wide mt" onClick={() => { setStep(0); setIntent(null); setResult(null); }}>{t("Buy more")}</button>
               )}
             </>
           )}
@@ -510,9 +538,9 @@ export function BuyFlow({
 
       {hero && offer && (
         <aside className="float" aria-label="Oracle check">
-          <div className="k">Reflector oracle, time-weighted</div>
+          <div className="k">{t("Reflector oracle, time-weighted")}</div>
           <div className="display">{offer.fair.toFixed(4)} {offer.currency}</div>
-          <div className="k" style={{ marginTop: 10 }}>Best seller</div>
+          <div className="k" style={{ marginTop: 10 }}>{t("Best seller")}</div>
           <div>{offer.price.toFixed(4)} {offer.currency} ({delta >= 0 ? "+" : ""}{delta.toFixed(1)}%)</div>
           <div className="k" style={{ marginTop: 10 }}>Offers more than 3% away cannot be listed or bought from.</div>
         </aside>

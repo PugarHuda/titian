@@ -6,7 +6,7 @@
 // corridor and sealed receiver; the incoming payment is found by its memo (sha256 of the id);
 // and once the offer exists, a data entry on the anchor account maps the id to the offer.
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, BASE_FEE, Horizon, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { anchorKeypair } from "./anchor";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
 import { keyClient, readClient } from "./ramp";
@@ -75,10 +75,18 @@ const inFlight = new Map<string, Promise<number | null>>();
 
 /** The offer this transaction became, creating it once the payment has arrived. */
 export function offerFor(id: string, p: Payload): Promise<number | null> {
-  // ponytail: per-instance lock; two server instances could both list one payment in the
-  // seconds before the data entry lands. A contract-side nullifier would close that.
   if (!inFlight.has(id)) inFlight.set(id, list(id, p).finally(() => inFlight.delete(id)));
   return inFlight.get(id)!;
+}
+
+async function setEntry(h: Horizon.Server, acct: Horizon.AccountResponse, name: string, value: string) {
+  const kp = anchorKeypair();
+  const tx = new TransactionBuilder(acct, { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+    .addOperation(Operation.manageData({ name, value }))
+    .setTimeout(60)
+    .build();
+  tx.sign(kp);
+  await h.submitTransaction(tx);
 }
 
 async function list(id: string, p: Payload): Promise<number | null> {
@@ -86,28 +94,72 @@ async function list(id: string, p: Payload): Promise<number | null> {
   const kp = anchorKeypair();
   const acct = await h.loadAccount(kp.publicKey());
   const entry = (acct.data_attr as Record<string, string>)[dataKey(id)];
-  if (entry) return Number(Buffer.from(entry, "base64").toString("utf8"));
+  if (entry) {
+    const v = Buffer.from(entry, "base64").toString("utf8");
+    return v === "pending" ? null : Number(v);
+  }
   if (!(await paid(id, p.amount))) return null;
+  // Claim the payment before listing it. The claim is built on the sequence number just
+  // loaded, so if two server instances race, only one transaction can land: the other fails
+  // with a bad sequence and lists nothing. A failed listing leaves the claim at "pending",
+  // which never lists twice; ponytail: such a payment is reconciled by hand.
+  try {
+    await setEntry(h, acct, dataKey(id), "pending");
+  } catch {
+    return null;
+  }
   const r = openReceiver(p.receiver)!;
   const { hash, box } = sealPayee(r.account);
   const c = await keyClient(kp.secret());
   const sent = await (
     await c.create_offer({
-      seller: kp.publicKey(), amount: BigInt(Math.round(Number(p.amount) * 1e7)), currency: r.currency, price_e7: 0n, provider: "demo",
+      seller: kp.publicKey(), amount: BigInt(Math.round(Number(p.amount) * 1e7)), currency: r.currency, price_e7: 0n,
+      provider: payoutRail(r.currency),
       payee_hash: hash, payee_box: box,
       // at the oracle rate, screened buyers only, like the remittance leg
       terms: { min_order: 0n, max_order: 0n, gate: kp.publicKey(), premium_bps: 0 },
     })
   ).signAndSend();
   const offerId = Number(sent.result);
+  await setEntry(h, await h.loadAccount(kp.publicKey()), dataKey(id), String(offerId));
+  return offerId;
+}
+
+/** A payout nobody bought goes back to the sending anchor after this long. */
+const REFUND_AFTER = 2 * 86_400;
+
+/**
+ * Returns an unbought payout to the sending anchor. close_offer can only succeed once, so it
+ * is the guard against refunding twice; the payment carries the transaction's memo.
+ * ponytail: if the payment fails after the close, the USDC sits with the anchor and is
+ * reconciled by hand.
+ */
+async function refund(id: string, p: Payload, offerId: number) {
+  const kp = anchorKeypair();
+  const c = await keyClient(kp.secret());
+  try {
+    await (await c.close_offer({ offer_id: BigInt(offerId) })).signAndSend();
+  } catch {
+    return; // closed already, or an order arrived: nothing to refund now
+  }
+  const o = (await (await readClient()).offer({ offer_id: BigInt(offerId) })).result;
+  const back = (Number(p.amount) - Number(o.sold) / 1e7).toFixed(7);
+  const h = new Horizon.Server(HORIZON_URL);
   const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
-    .addOperation(Operation.manageData({ name: dataKey(id), value: String(offerId) }))
+    .addOperation(Operation.payment({ destination: p.sender, asset: USDC, amount: back }))
+    .addMemo(Memo.hash(memoOf(id).toString("hex")))
     .setTimeout(60)
     .build();
   tx.sign(kp);
   await h.submitTransaction(tx);
-  return offerId;
 }
+
+/**
+ * The proof rail a corridor's payouts are listed on. On testnet every corridor uses the
+ * self-attested demo rail, so a SEP-31 payout there is as simulated as any demo purchase.
+ * Set SEP31_RAIL_<CUR> to a real Reclaim rail (registered with set_provider) to change that.
+ */
+const payoutRail = (cur: string) => process.env[`SEP31_RAIL_${cur}`] ?? "demo";
 
 /** SEP-31 transaction object, read from the chain. */
 export async function sep31Transaction(id: string, p: Payload, origin: string) {
@@ -125,16 +177,24 @@ export async function sep31Transaction(id: string, p: Payload, origin: string) {
   };
   if (offerId === null) return { ...base, status: "pending_sender", message: "Waiting for the USDC payment with this memo." };
   const c = await readClient();
-  const o = (await c.offer({ offer_id: BigInt(offerId) })).result;
+  let o = (await c.offer({ offer_id: BigInt(offerId) })).result;
+  if (!o.closed && o.locked === 0n && o.available > 0n && Date.now() / 1000 > p.at + REFUND_AFTER) {
+    await refund(id, p, offerId);
+    o = (await c.offer({ offer_id: BigInt(offerId) })).result;
+  }
+  const refunded = o.closed ? Number(p.amount) - Number(o.sold) / 1e7 : 0;
   const price = Number((await c.offer_price({ offer_id: BigInt(offerId) })).result) / 1e7;
-  const status = o.sold > 0n && o.available === 0n && o.locked === 0n ? "completed" : o.closed && o.sold === 0n ? "refunded" : "pending_receiver";
+  const status = o.closed && refunded > 0 ? "refunded" : o.sold > 0n && o.available === 0n && o.locked === 0n ? "completed" : "pending_receiver";
   return {
     ...base,
     status,
     amount_out: (Number(p.amount) * price).toFixed(2),
     amount_out_asset: `iso4217:${r?.currency}`,
     more_info_url: `${origin}/r/o${offerId}`,
-    message: status === "completed"
+    ...(refunded > 0 && { refunds: { amount_refunded: refunded.toFixed(7), amount_fee: "0", payments: [{ id_type: "stellar", amount: refunded.toFixed(7), fee: "0" }] } }),
+    message: status === "refunded"
+      ? `No local buyer paid the receiver within 2 days: ${refunded.toFixed(2)} USDC went back to the sender with this transaction's memo.`
+      : status === "completed"
       ? `Paid out: a local buyer paid the receiver and proved it on-chain (offer #${offerId}).`
       : `Listed as cash-out offer #${offerId}; the first ${r?.currency} buyer pays the receiver directly.`,
   };

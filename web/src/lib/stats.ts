@@ -34,7 +34,9 @@ export async function stats() {
   const escrow = { available: sum((o) => o.available), locked: sum((o) => o.locked), bonds: sum((o) => o.bond), stakes: stakes.reduce((a, b) => a + b, 0) };
   const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes;
 
+  const t = (await c.totals()).result;
   return {
+    allTime: { orders: Number(t.orders), settled: Number(t.settled), volume: n(t.volume), disputes: Number(t.disputes) },
     week: {
       orders: signaled.size,
       settled: done.length,

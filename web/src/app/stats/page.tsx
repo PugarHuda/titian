@@ -26,6 +26,12 @@ export default async function Stats() {
         <div className="stat"><b>{s.live.jurors}</b><span>staked jurors in the dispute pool</span></div>
       </div>
 
+      <p className="note">
+        Since this contract was deployed: {s.allTime.settled} of {s.allTime.orders} orders settled, {f(s.allTime.volume)} USDC released,
+        {" "}{s.allTime.disputes} disputes. These counters live in the contract (<code>totals</code>), so they do not depend on how
+        much history the RPC keeps.
+      </p>
+
       <section className="panel mt">
         <h2>Proof of reserves</h2>
         <p className="sub">What the contract owes, offer by offer and juror by juror, against the USDC it actually holds.</p>

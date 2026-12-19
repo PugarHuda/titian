@@ -89,6 +89,12 @@ const STRIKE_WINDOW: u64 = 86_400;
 const REMIT_TTL: u64 = 2 * 86_400;
 /// Members drawn per dispute.
 const PANEL_SIZE: u32 = 3;
+/// A new juror is drawn only after sitting in the pool this long, so nobody can join right
+/// before disputing their own order and hope to judge it. Testnet value; production wants days.
+const JUROR_WARMUP: u64 = 3_600;
+/// Share of their stake a pool juror loses for voting against the ruling; it goes to the
+/// pool jurors who voted with it.
+const JUROR_SLASH_BPS: i128 = 1_000;
 /// A seller with this many sales and no lost disputes posts half the bond.
 const TRUSTED_FILLS: u32 = 10;
 
@@ -121,6 +127,16 @@ pub struct Config {
     pub juror_stake: i128,
 }
 
+/// Lifetime counters, for /stats beyond what the RPC keeps.
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Totals {
+    pub orders: u64,
+    pub settled: u64,
+    pub volume: i128,
+    pub disputes: u64,
+}
+
 /// A staked member of the juror pool.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -128,6 +144,8 @@ pub struct Juror {
     pub stake: i128,
     /// Disputes this juror sits on right now. They can leave only at 0.
     pub cases: u32,
+    /// When they joined; drawn only after `JUROR_WARMUP`.
+    pub since: u64,
 }
 
 /// How to read one payment app's Reclaim claim. Keys are names inside
@@ -328,6 +346,7 @@ enum Key {
     Juror(Address),
     /// The cash-out offer a remittance intent became.
     Onward(u64),
+    Totals,
 }
 
 #[contractevent]
@@ -516,20 +535,70 @@ fn price_of(env: &Env, c: &Config, o: &Offer) -> i128 {
 /// to the order, topped up from the admin's standing arbiters if the pool is too small.
 /// Soroban's PRNG is seeded per ledger: good enough to stop parties choosing their jurors,
 /// not a VRF.
+fn count(env: &Env, f: impl FnOnce(&mut Totals)) {
+    let mut t: Totals = env.storage().persistent().get(&Key::Totals).unwrap_or_default();
+    f(&mut t);
+    save(env, &Key::Totals, &t);
+}
+
+/// Coherence: pool jurors who voted against the ruling lose JUROR_SLASH_BPS of their stake,
+/// shared by the pool jurors who voted with it. Standing arbiters hold no stake and are
+/// skipped; with no staked juror on the winning side nothing is slashed.
+fn reward_coherence(env: &Env, winners: &Vec<Address>, losers: &Vec<Address>) {
+    let staked = |a: &Address| env.storage().persistent().get::<Key, Juror>(&Key::Juror(a.clone()));
+    let mut paid = Vec::new(env);
+    for a in winners.iter() {
+        if staked(&a).is_some() {
+            paid.push_back(a);
+        }
+    }
+    if paid.is_empty() {
+        return;
+    }
+    let mut pot = 0i128;
+    for a in losers.iter() {
+        if let Some(mut j) = staked(&a) {
+            let cut = j.stake * JUROR_SLASH_BPS / 10_000;
+            j.stake -= cut;
+            pot += cut;
+            save(env, &Key::Juror(a), &j);
+        }
+    }
+    let share = pot / paid.len() as i128;
+    for (n, a) in paid.iter().enumerate() {
+        let mut j = staked(&a).unwrap();
+        // the first winner also takes the rounding remainder, so no stroop is lost
+        j.stake += share + if n == 0 { pot - share * paid.len() as i128 } else { 0 };
+        save(env, &Key::Juror(a), &j);
+    }
+}
+
 fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
     let is_party = |a: &Address| *a == i.caller || *a == i.recipient || *a == o.seller;
     let pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(env));
     let mut eligible = Vec::new(env);
+    let now = env.ledger().timestamp();
+    let mut weights = Vec::new(env);
     for a in pool.iter() {
-        if !is_party(&a) {
+        let j: Juror = load(env, &Key::Juror(a.clone()));
+        if !is_party(&a) && now >= j.since + JUROR_WARMUP {
             eligible.push_back(a);
+            weights.push_back(j.stake.max(1) as u64);
         }
     }
     let mut panel = Vec::new(env);
+    // drawn in proportion to stake, so capturing a panel costs real money, not just accounts
     while panel.len() < PANEL_SIZE && !eligible.is_empty() {
-        let k = env.prng().gen_range::<u64>(0..eligible.len() as u64) as u32;
+        let total: u64 = weights.iter().sum();
+        let mut r = env.prng().gen_range::<u64>(0..total);
+        let mut k = 0u32;
+        while r >= weights.get(k).unwrap() {
+            r -= weights.get(k).unwrap();
+            k += 1;
+        }
         let a = eligible.get(k).unwrap();
         eligible.remove(k);
+        weights.remove(k);
         let jk = Key::Juror(a.clone());
         let mut j: Juror = load(env, &jk);
         j.cases += 1;
@@ -572,6 +641,10 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     o.sold += i.amount;
     save(env, &Key::Offer(i.offer_id), &o);
     close(env, intent_id, i);
+    count(env, |t| {
+        t.settled += 1;
+        t.volume += i.amount;
+    });
     let secs = env.ledger().timestamp().saturating_sub(i.created);
     bump_rep(env, Key::Rep(o.seller.clone()), i.amount, secs);
     if proven {
@@ -985,6 +1058,7 @@ impl Ramp {
         save(&env, &Key::Intent(id), &intent);
         save(&env, &open, &id);
         set_ref(&env, &intent, id, RefState::Pending);
+        count(&env, |t| t.orders += 1);
         IntentSignaled { intent_id: id, offer_id, recipient, amount, fiat_due: due }.publish(&env);
         id
     }
@@ -1029,6 +1103,7 @@ impl Ramp {
         save(&env, &Key::Intent(intent_id), &i);
         let panel = draw_panel(&env, &cfg(&env), &i, &o);
         save(&env, &Key::Panel(intent_id), &panel);
+        count(&env, |t| t.disputes += 1);
         set_ref(&env, &i, intent_id, RefState::Pending);
         IntentDisputed { intent_id, by }.publish(&env);
     }
@@ -1067,7 +1142,8 @@ impl Ramp {
         if !panel.contains(&arbiter) {
             panic_with_error!(&env, Error::NotArbiter);
         }
-        let k = c.arbiter_k.min(panel.len()).max(1);
+        // never fewer than a majority of the drawn panel, whatever arbiter_k says
+        let k = c.arbiter_k.min(panel.len()).max(panel.len() / 2 + 1);
         let key = Key::Votes(intent_id);
         let mut v: Votes = env.storage().persistent().get(&key).unwrap_or(Votes { buyer: Vec::new(&env), seller: Vec::new(&env) });
         if v.buyer.contains(&arbiter) || v.seller.contains(&arbiter) {
@@ -1085,12 +1161,14 @@ impl Ramp {
             let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
             rep.lost += 1;
             save(&env, &rk, &rep);
+            reward_coherence(&env, &v.buyer, &v.seller);
             settle(&env, intent_id, &i, Bytes::from_slice(&env, b"panel"), true);
             if slash > 0 {
                 token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &i.recipient, &slash);
                 BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(&env);
             }
         } else if v.seller.len() >= k {
+            reward_coherence(&env, &v.seller, &v.buyer);
             unwind(&env, intent_id, &i, true);
         }
     }
@@ -1113,7 +1191,7 @@ impl Ramp {
             panic_with_error!(&env, Error::JurorBusy);
         }
         token::Client::new(&env, &c.usdc).transfer(&who, &env.current_contract_address(), &stake);
-        save(&env, &jk, &Juror { stake, cases: 0 });
+        save(&env, &jk, &Juror { stake, cases: 0, since: env.ledger().timestamp() });
         let mut pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
         pool.push_back(who);
         save(&env, &Key::Pool, &pool);
@@ -1269,6 +1347,9 @@ impl Ramp {
     }
     pub fn juror(env: Env, who: Address) -> Option<Juror> {
         env.storage().persistent().get(&Key::Juror(who))
+    }
+    pub fn totals(env: Env) -> Totals {
+        env.storage().persistent().get(&Key::Totals).unwrap_or_default()
     }
     /// The cash-out offer a remittance intent became, for tracking it.
     pub fn onward_offer(env: Env, intent_id: u64) -> Option<u64> {

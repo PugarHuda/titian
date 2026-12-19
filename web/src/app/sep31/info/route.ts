@@ -17,7 +17,7 @@ export const GET = () =>
           sender: { types: { "sep31-sender": { description: "No KYC below the on-chain limits: send this type with no fields" } } },
           receiver: {
             types: Object.fromEntries(
-              Object.entries(CORRIDORS).map(([cur, what]) => [receiverType(cur), { description: `Paid out in ${cur} to the receiver's ${what} by a local peer-to-peer buyer` }]),
+              Object.entries(CORRIDORS).map(([cur, what]) => [receiverType(cur), { description: `Paid out in ${cur} to the receiver's ${what} by a local peer-to-peer buyer. Testnet: on the simulated demo bank rail` }]),
             ),
           },
         },

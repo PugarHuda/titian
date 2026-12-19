@@ -12,13 +12,13 @@ export default function Home() {
         </div>
         <div className="hero-grid">
           <div className="hero-copy">
-            <p className="kicker" data-i18n="kicker">Peer-to-peer USDC on Stellar</p>
-            <h1 data-i18n="h1">Bank transfer in, USDC out</h1>
+            <p className="kicker" data-i18n="">Peer-to-peer USDC on Stellar</p>
+            <h1 data-i18n="">Bank transfer in, USDC out</h1>
             <p className="lede" data-i18n="lede">
               Sellers lock USDC in a Soroban escrow. You pay one of them from the bank app you already use, prove the
               transfer, and the contract releases your USDC. No exchange account and no anchor needed in your country.
             </p>
-            <Link href="#how" className="btn" data-i18n="how">See how it settles</Link>
+            <Link href="#how" className="btn" data-i18n="">See how it settles</Link>
             <div className="hero-proof">
               <div><strong>On-chain</strong>proof check: attestor signature and every field</div>
               <div><strong>SEP-24</strong>works inside any Stellar wallet that does deposits</div>

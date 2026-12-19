@@ -32,12 +32,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             titian
           </Link>
           <nav aria-label="Main">
-            <Link href="/sell" className="dot" data-i18n="sell">Sell or cash out</Link>
-            <Link href="/wallets" className="dot" data-i18n="wallets">Use from a wallet</Link>
-            <Link href="/disputes" className="dot" data-i18n="disputes">Disputes</Link>
-            <Link href="/receipts" className="dot" data-i18n="receipts">Receipts</Link>
-            <Link href="/stats" className="dot" data-i18n="stats">Numbers</Link>
-            <Link href="/#buy" className="btn" data-i18n="buy">Buy USDC</Link>
+            <Link href="/sell" className="dot" data-i18n="">Sell or cash out</Link>
+            <Link href="/wallets" className="dot" data-i18n="">Use from a wallet</Link>
+            <Link href="/disputes" className="dot" data-i18n="">Disputes</Link>
+            <Link href="/receipts" className="dot" data-i18n="">Receipts</Link>
+            <Link href="/stats" className="dot" data-i18n="">Numbers</Link>
+            <Link href="/#buy" className="btn" data-i18n="">Buy USDC</Link>
             <LangSwitch />
           </nav>
         </header>

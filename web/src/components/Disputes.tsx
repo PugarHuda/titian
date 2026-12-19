@@ -113,8 +113,9 @@ export function Disputes() {
           <li>The buyer or the seller freezes the order before it expires.</li>
           <li>Both add notes on-chain: the time they paid, a bank reference, a receipt&apos;s sha256.</li>
           <li>
-            The contract draws 3 jurors at random from the staked pool, never the buyer or the seller of that order. {panel.k} matching votes
-            execute: pay the buyer, or return the USDC to the seller. Nothing else is possible.
+            The contract draws 3 jurors from the staked pool, at random and in proportion to stake, never the buyer or the seller of
+            that order and never anyone who joined in the last hour. A majority ({Math.max(panel.k, 2)} of 3) executes: pay the buyer, or
+            return the USDC to the seller. Nothing else is possible.
           </li>
           <li>Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.</li>
           <li>If the panel has not ruled 7 days after the order expired, anyone can return it to the seller. A valid proof settles it at any time.</li>
@@ -122,7 +123,8 @@ export function Disputes() {
         <h2 className="mt">The juror pool</h2>
         <p className="sub">
           {panel.pool.length} members, each staking {panel.stake} USDC. Anyone who has not lost a dispute as a seller can join, and leave
-          again once no open dispute they sit on is left. If the pool is too small, the standing arbiters fill the seats:{" "}
+          again once no open dispute they sit on is left. A juror who votes against the ruling loses 10% of their stake to the jurors
+          who voted with it, so the honest vote pays. If the pool is too small, the standing arbiters fill the seats:{" "}
           {panel.arbiters.map((a) => <code key={a} style={{ marginRight: 6 }}>{short(a)}</code>)}
         </p>
         <p className="sub">
