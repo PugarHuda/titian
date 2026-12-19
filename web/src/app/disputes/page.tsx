@@ -7,8 +7,8 @@ export default function DisputesPage() {
         <p className="kicker">Open to everyone</p>
         <h1>Orders in dispute</h1>
         <p className="lede">
-          A frozen order cannot expire. The arbiter can send its USDC to the buyer or back to the seller, nowhere else.
-          The seller can still release it, and a valid proof still settles it.
+          A panel votes on each frozen order: it can send the USDC to the buyer or back to the seller, nowhere else. The seller
+          can still release it, and a valid proof still settles it.
         </p>
       </div>
       <Disputes />

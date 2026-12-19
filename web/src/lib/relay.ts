@@ -21,9 +21,12 @@ export async function openIntent(recipient: string): Promise<number | null> {
   return r === undefined || r === null ? null : Number(r);
 }
 
-export async function reserve(recipient: string, offerId: number, amount: bigint, ref?: Buffer) {
+/** Where a remittance's USDC goes next: a cash-out offer for the recipient's bank account. */
+export type OnwardArg = { currency: string; provider: string; payee_hash: Buffer; payee_box: Buffer };
+
+export async function reserve(recipient: string, offerId: number, amount: bigint, ref?: Buffer, onward?: OnwardArg) {
   const c = await keyClient(process.env.ANCHOR_SECRET!);
-  const tx = await c.signal_intent({ caller: anchorKeypair().publicKey(), recipient, offer_id: BigInt(offerId), amount, sep24_ref: ref });
+  const tx = await c.signal_intent({ caller: anchorKeypair().publicKey(), recipient, offer_id: BigInt(offerId), amount, sep24_ref: ref, onward });
   const sent = await tx.signAndSend();
   return { intentId: Number(sent.result), hash: sent.sendTransactionResponse?.hash };
 }
@@ -51,6 +54,8 @@ export async function intentView(intentId: number) {
     created: Number(i.created),
     expires: Number(i.expires),
     disputed: Boolean(i.disputed),
+    // remittance: the currency the recipient is paid out in, if this order is one
+    onward: i.onward?.[0] ? (i.onward[0].currency as string) : null,
     sep24Ref: i.sep24_ref ? Buffer.from(i.sep24_ref).toString("hex") : null,
   };
 }
@@ -69,7 +74,14 @@ export async function openIntents(filter: (i: IntentView) => boolean) {
   return all.filter((i): i is IntentView => !!i && filter(i));
 }
 
-/** Freezes an intent for the arbiter. The anchor raises it as the intent's caller. */
+/** Adds a note for the dispute panel, as the intent's caller (the anchor, for its buyers). */
+export async function addEvidence(intentId: number, note: string) {
+  const c = await keyClient(process.env.ANCHOR_SECRET!);
+  const sent = await (await c.add_evidence({ by: anchorKeypair().publicKey(), intent_id: BigInt(intentId), note: Buffer.from(note, "utf8") })).signAndSend();
+  return sent.sendTransactionResponse?.hash;
+}
+
+/** Freezes an intent for the dispute panel. The anchor raises it as the intent's caller. */
 export async function dispute(intentId: number) {
   const c = await keyClient(process.env.ANCHOR_SECRET!);
   const sent = await (await c.dispute({ by: anchorKeypair().publicKey(), intent_id: BigInt(intentId) })).signAndSend();
@@ -99,8 +111,9 @@ export function contractError(e: unknown): string {
     "11": "proof not signed by a trusted attestor", "12": "proof is from a different payment provider", "13": "proof was made for another intent",
     "14": "payment went to the wrong recipient", "15": "payment was in the wrong currency", "16": "payment amount too low",
     "17": "payment is older than the intent", "18": "this payment was already used", "19": "proof is missing a required field", "20": "SEP-24 reference already used", "21": "this address already has an open order: finish or wait for it to expire",
-    "22": "that is above this account's limit: each completed purchase raises it", "23": "only the buyer or seller can dispute this order", "24": "this order is in dispute: the arbiter decides it",
+    "22": "that is above this account's limit: each completed purchase raises it", "23": "only the buyer or seller can dispute this order", "24": "this order is in dispute: the panel decides it",
     "25": "this order is not in dispute", "26": "fee above the 1% cap",
+    "27": "outside this seller's order size", "28": "you already voted on this dispute", "29": "only panel members can vote", "30": "an order is still open on this offer",
   };
   return code ? `contract rejected: ${names[code] ?? `error #${code}`}` : m.slice(0, 300);
 }

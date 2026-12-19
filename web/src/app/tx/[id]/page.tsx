@@ -3,7 +3,7 @@ import { sep24Transaction } from "@/lib/anchor";
 const LABEL: Record<string, string> = {
   incomplete: "Not started: no USDC has been reserved yet.",
   pending_user_transfer_start: "Waiting for your bank transfer and its proof.",
-  on_hold: "In dispute: the arbiter will send the USDC to you or back to the seller.",
+  on_hold: "In dispute: the panel will send the USDC to you or back to the seller.",
   completed: "Completed: the USDC was released to your wallet.",
   expired: "Expired: the reservation ran out and the USDC went back to the seller.",
 };

@@ -53,10 +53,22 @@
                           },
                           {
                             "key": {
-                              "symbol": "arbiter"
+                              "symbol": "arbiter_k"
                             },
                             "val": {
-                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                              "u32": 1
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "arbiters"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                                }
+                              ]
                             }
                           },
                           {
@@ -73,6 +85,14 @@
                             },
                             "val": {
                               "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "bond_bps"
+                            },
+                            "val": {
+                              "u32": 500
                             }
                           },
                           {

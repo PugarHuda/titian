@@ -32,3 +32,17 @@ export async function body(req: Request): Promise<Record<string, string>> {
   const f = await req.formData();
   return Object.fromEntries([...f.entries()].map(([k, v]) => [k, String(v)]));
 }
+
+const hits = new Map<string, number[]>();
+/** True when `key` made `max` calls in the last `windowSec`. The anchor gates offers on-chain
+ *  (every intent needs its co-signature), so this is where buyer spam actually stops.
+ *  ponytail: per-instance memory; move to a shared store (Redis) once there is real traffic. */
+export function limited(key: string, max: number, windowSec: number): boolean {
+  const now = Date.now();
+  const recent = (hits.get(key) ?? []).filter((t) => now - t < windowSec * 1000);
+  const over = recent.length >= max;
+  if (!over) recent.push(now);
+  hits.set(key, recent);
+  return over;
+}
+export const ipOf = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";

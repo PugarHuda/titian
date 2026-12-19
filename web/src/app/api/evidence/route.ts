@@ -1,0 +1,32 @@
+// Dispute evidence and panel votes. GET is public (the panel and both parties read it);
+// POST adds a buyer's note through the anchor, signed in with SEP-10.
+import { verifyJwt } from "@/lib/anchor";
+import { fail, json } from "@/lib/http";
+import { readClient } from "@/lib/ramp";
+import { addEvidence, contractError, intentView } from "@/lib/relay";
+
+export async function GET(req: Request) {
+  const id = BigInt(new URL(req.url).searchParams.get("intent") ?? "-1");
+  if (id < 0n) return fail("pass intent=N");
+  const c = await readClient();
+  const [ev, v] = await Promise.all([c.evidence({ intent_id: id }), c.votes({ intent_id: id })]);
+  return json({
+    evidence: ev.result.map((e: { by: string; note: Buffer; at: bigint }) => ({ by: e.by, note: Buffer.from(e.note).toString("utf8"), at: Number(e.at) })),
+    votes: { buyer: v.result.buyer, seller: v.result.seller },
+  });
+}
+
+export async function POST(req: Request) {
+  const b = await req.json();
+  const t = verifyJwt(b.token);
+  if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
+  const note = String(b.note ?? "").trim();
+  if (!note || Buffer.byteLength(note) > 512) return fail("write a note of up to 512 bytes");
+  try {
+    const i = await intentView(Number(b.intentId));
+    if (i.recipient !== t.sub) return fail("this is not your order", 403);
+    return json({ ok: true, hash: await addEvidence(i.intentId, note) });
+  } catch (e) {
+    return fail(contractError(e));
+  }
+}

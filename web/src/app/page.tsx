@@ -114,6 +114,30 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="section" id="send">
+        <div className="section-head">
+          <h2>Send money home, peer to peer on both ends</h2>
+        </div>
+        <div className="split">
+          <div className="left">
+            <p>
+              Pay in euros from your bank app. Instead of landing in a wallet, the USDC becomes a cash-out offer at the oracle rate in
+              your name. The next buyer in Brazil pays your family by Pix to get it. Two footbridges, no licensed company in the middle,
+              and the escrow holds the money the whole way.
+            </p>
+            <Link href="#buy" className="btn">Send to someone&apos;s bank</Link>
+          </div>
+          <div className="slate">
+            <ol className="steps-list">
+              <li>You pay 9.44 EUR to a seller in Europe and prove it.</li>
+              <li>The contract turns your 9.97 USDC into a BRL offer at the Reflector rate, paying your family&apos;s Pix key.</li>
+              <li>Cash-out offers at the oracle rate are the cheapest in the book, so the next BRL buyer takes them first.</li>
+              <li>That buyer pays your family by Pix, proves it, and gets the USDC. Unsold USDC stays yours to take back.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
       <section className="section">
         <div className="section-head">
           <h2>When something goes wrong</h2>
@@ -124,16 +148,16 @@ export default function Home() {
             <p>An offer keeps the attestors and threshold it was listed with. An admin change, or a stolen admin key, cannot release it.</p>
           </div>
           <div>
-            <h3>Seller can release</h3>
-            <p>If the proof service is down, the seller confirms the money arrived and releases the USDC by hand.</p>
+            <h3>Sellers post a bond</h3>
+            <p>Each offer locks 5% extra. If the panel rules a seller withheld a paid order, 10% of it goes from the bond to the buyer.</p>
           </div>
           <div>
-            <h3>Disputes freeze the order</h3>
-            <p>Either side can freeze an order. The arbiter can only send it to the buyer or back to the seller, and a late proof still settles it.</p>
+            <h3>A panel decides disputes</h3>
+            <p>Either side freezes an order and adds notes on-chain. Two of three panel members must agree, and they can only pay the buyer or return the USDC.</p>
           </div>
           <div>
             <h3>Limits that grow</h3>
-            <p>A new account can reserve up to 100 USDC. Each completed purchase adds 100 more, up to 1,000, so empty reservations cost the abuser.</p>
+            <p>A new account can reserve up to 100 USDC. Each proven purchase adds 100 more, up to 1,000. Titian co-signs every order and rate-limits accounts.</p>
           </div>
         </div>
       </section>

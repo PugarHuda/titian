@@ -177,6 +177,32 @@
                 },
                 {
                   "bytes": "6f70617175652d63697068657274657874"
+                },
+                {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "gate"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_order"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "min_order"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -195,7 +221,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                     },
                     {
-                      "i128": "1000000000"
+                      "i128": "1050000000"
                     }
                   ]
                 }
@@ -227,6 +253,7 @@
                 {
                   "i128": "400000000"
                 },
+                "void",
                 "void"
               ]
             }
@@ -252,6 +279,26 @@
                 },
                 {
                   "i128": "1000000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "close_offer",
+              "args": [
+                {
+                  "u64": "0"
                 }
               ]
             }
@@ -382,6 +429,26 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
+              "key": {
+                "ledger_key_nonce": {
                   "nonce": "8370022561469687789"
                 }
               },
@@ -466,6 +533,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "bond"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "currency"
                     },
                     "val": {
@@ -474,7 +549,29 @@
                   },
                   {
                     "key": {
+                      "symbol": "gate"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "locked"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_order"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "min_order"
                     },
                     "val": {
                       "i128": "0"
@@ -752,10 +849,22 @@
                           },
                           {
                             "key": {
-                              "symbol": "arbiter"
+                              "symbol": "arbiter_k"
                             },
                             "val": {
-                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                              "u32": 1
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "arbiters"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                                }
+                              ]
                             }
                           },
                           {
@@ -772,6 +881,14 @@
                             },
                             "val": {
                               "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "bond_bps"
+                            },
+                            "val": {
+                              "u32": 500
                             }
                           },
                           {

@@ -2,13 +2,38 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Steps } from "./Bridge";
-import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
+import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
+import { payQr } from "@/lib/payQr";
 
-type OfferRow = { id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number; fills: number; volume: number };
+type OfferRow = {
+  id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number;
+  fills: number; volume: number; min: number; max: number; avgMin: number | null; lost: number;
+};
 type Intent = {
   intentId: number; fiatDue: string; currency: string; payee: string; provider: string; rail: string;
-  amount: string; fee: string; expires: number; disputed: boolean; hash?: string; resumed?: boolean;
+  amount: string; fee: string; expires: number; disputed: boolean; onward: string | null; seller: string; hash?: string; resumed?: boolean;
 };
+type Evidence = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] } };
+
+const fits = (o: OfferRow, want: number) => o.available >= want && want >= o.min && (!o.max || want <= o.max);
+
+/** QR a banking app can scan, for rails that have a standard one (Pix, SEPA EPC). */
+function PayQr({ currency, payee, amount, order }: { currency: string; payee: string; amount: string; order: number }) {
+  const [src, setSrc] = useState("");
+  const q = payQr(currency, payee, amount, order);
+  useEffect(() => {
+    if (!q) return;
+    import("qrcode").then((m) => m.toDataURL(q.payload, { margin: 1, width: 168 })).then(setSrc).catch(() => {});
+  }, [q?.payload]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!q || !src) return null;
+  return (
+    <div className="qr">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={`${q.kind} code for ${amount} ${currency}`} width={168} height={168} />
+      <span>Scan with your banking app: {q.kind}, amount filled in.</span>
+    </div>
+  );
+}
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const usdc = (stroops: string | number) => Number(stroops) / 1e7;
@@ -61,17 +86,26 @@ export function BuyFlow({
   const [result, setResult] = useState<{ hash?: string; context?: string } | null>(null);
   const [now, setNow] = useState(0);
   const [testSecret, setTestSecret] = useState("");
+  const [needsTrust, setNeedsTrust] = useState(false);
+  // remittance: pay here, the USDC becomes a cash-out offer that pays someone else's bank
+  const [remit, setRemit] = useState(false);
+  const [payout, setPayout] = useState("");
+  const [payoutTo, setPayoutTo] = useState("");
+  const [ev, setEv] = useState<Evidence | null>(null);
+  const [note, setNote] = useState("");
+  const [panel, setPanel] = useState({ k: 2, n: 3 });
 
   useEffect(() => {
     fetch("/api/offers").then((r) => r.json()).then((j) => {
       const list: OfferRow[] = j.offers ?? [];
       setOffers(list);
       setFeeBps(j.feeBps ?? 25);
+      setPanel({ k: j.arbiterK ?? 1, n: j.arbiters?.length ?? 1 });
       const preset = list.find((o) => o.id === presetOffer);
       setCurrency(preset?.currency ?? list[0]?.currency ?? "");
       if (preset) setOfferId(preset.id);
     }).catch(() => setErr("Could not load sellers. Refresh to try again."));
-  }, [presetOffer]);
+  }, [presetOffer, step === 0]); // reload when back on the first step: offers change after each order
   useEffect(() => {
     const tick = () => setNow(Date.now() / 1000);
     tick();
@@ -86,12 +120,14 @@ export function BuyFlow({
   const inCur = useMemo(() => (offers ?? []).filter((o) => o.currency === currency).sort((a, b) => a.price - b.price), [offers, currency]);
   const want = Number(amount) || 0;
   // the cheapest seller who can fill the order, unless the buyer picked one
-  const best = inCur.find((o) => o.available >= want) ?? inCur[0];
+  const best = inCur.find((o) => fits(o, want)) ?? inCur[0];
   const offer = inCur.find((o) => o.id === offerId) ?? best;
   const currencies = useMemo(() => [...new Set((offers ?? []).map((o) => o.currency))], [offers]);
   const fiat = offer && want > 0 ? Math.ceil(want * offer.price * 100) / 100 : 0;
   const net = want * (1 - feeBps / 10_000);
-  const max = Math.floor(Math.min(limit ?? 100, offer?.available ?? 0));
+  const max = Math.floor(Math.min(limit ?? 100, offer?.available ?? 0, offer?.max || Infinity));
+  const payoutChoices = currencies.filter((c) => c !== currency);
+  const payoutCur = payoutChoices.includes(payout) ? payout : payoutChoices[0] ?? "";
 
   async function connectFreighter() {
     setErr("");
@@ -110,19 +146,40 @@ export function BuyFlow({
     }
   }
 
-  /** Testnet convenience: a funded keypair with a USDC trustline, made in this browser. */
+  /** Asks the anchor to pay the reserves for `account` (and create it if needed), then adds
+   *  the account's own signature and submits. The buyer needs no XLM at all. */
+  async function sponsored(account: string, sign: (xdr: string) => Promise<string>) {
+    const { Horizon, TransactionBuilder } = await import("@stellar/stellar-sdk");
+    const { xdr } = await post<{ xdr: string }>("/api/sponsor", { account });
+    await new Horizon.Server(HORIZON_URL).submitTransaction(TransactionBuilder.fromXDR(await sign(xdr), PASSPHRASE));
+  }
+
+  async function sponsorFreighter() {
+    setMaking(true); setErr("");
+    try {
+      const f = await import("@stellar/freighter-api");
+      await sponsored(account, async (xdr) => {
+        const s = await f.signTransaction(xdr, { networkPassphrase: PASSPHRASE, address: account });
+        if (s.error) throw new Error(String(s.error));
+        return s.signedTxXdr;
+      });
+      setNeedsTrust(false);
+    } catch (e) { setErr(`Could not add the trustline: ${(e as Error).message}`); }
+    setMaking(false);
+  }
+
+  /** Testnet convenience: a new account with a USDC trustline, made in this browser. Titian
+   *  pays its reserves (sponsored, CAP-33), so it holds 0 XLM and still receives USDC. */
   async function makeTestWallet() {
     setMaking(true); setErr("");
     try {
-      const { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } = await import("@stellar/stellar-sdk");
+      const { Keypair, TransactionBuilder } = await import("@stellar/stellar-sdk");
       const kp = Keypair.random();
-      const fb = await fetch(`https://friendbot.stellar.org?addr=${kp.publicKey()}`);
-      if (!fb.ok) throw new Error("friendbot is busy, try again in a moment");
-      const h = new Horizon.Server(HORIZON_URL);
-      const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
-        .addOperation(Operation.changeTrust({ asset: new Asset("USDC", USDC_ISSUER) })).setTimeout(60).build();
-      tx.sign(kp);
-      await h.submitTransaction(tx);
+      await sponsored(kp.publicKey(), async (xdr) => {
+        const t = TransactionBuilder.fromXDR(xdr, PASSPHRASE);
+        t.sign(kp);
+        return t.toXDR();
+      });
       setSession(await signIn(kp.publicKey(), async (xdr) => {
         const c = TransactionBuilder.fromXDR(xdr, PASSPHRASE);
         c.sign(kp);
@@ -138,10 +195,15 @@ export function BuyFlow({
     if (!offer) return;
     setBusy("reserve"); setErr("");
     try {
-      const i = await post<Intent>("/api/reserve", { token: session, offerId: offer.id, amount });
+      const onward = remit ? { currency: payoutCur, payee: payoutTo } : undefined;
+      const i = await post<Intent>("/api/reserve", { token: session, offerId: offer.id, amount, onward });
       setIntent(i);
       setStep(i.disputed ? 3 : 1);
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) {
+      const m = (e as Error).message;
+      setNeedsTrust(/trustline/.test(m));
+      setErr(m);
+    }
     setBusy(false);
   }
 
@@ -185,6 +247,22 @@ export function BuyFlow({
     setBusy(false);
   }
 
+  const loadEvidence = (id: number) => fetch(`/api/evidence?intent=${id}`).then((r) => r.json()).then(setEv).catch(() => {});
+  useEffect(() => {
+    if (step === 3 && intent) loadEvidence(intent.intentId);
+  }, [step, intent?.intentId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function sendNote() {
+    if (!intent || !note.trim()) return;
+    setBusy("dispute"); setErr("");
+    try {
+      await post("/api/evidence", { token: session, intentId: intent.intentId, note });
+      setNote("");
+      await loadEvidence(intent.intentId);
+    } catch (e) { setErr((e as Error).message); }
+    setBusy(false);
+  }
+
   const left = intent ? Math.max(0, Math.floor(intent.expires - now)) : 0;
   const shownUsdc = intent ? usdc(intent.amount) - usdc(intent.fee) : net;
   const delta = offer ? ((offer.price - offer.fair) / offer.fair) * 100 : 0;
@@ -204,7 +282,7 @@ export function BuyFlow({
           </div>
           <Amount value={shownUsdc} unit="USDC" />
           <div className="delta">
-            {step === 4 ? "Released to your wallet" : offer ? `${offer.price.toFixed(4)} ${offer.currency} per USDC, ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}% vs oracle` : "Loading sellers…"}
+            {step === 4 ? (intent?.onward ? `Now a ${intent.onward} cash-out offer` : "Released to your wallet") : offer ? `${offer.price.toFixed(4)} ${offer.currency} per USDC, ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}% vs oracle` : "Loading sellers…"}
           </div>
         </div>
         <Steps step={step === 3 ? 2 : step} />
@@ -230,6 +308,11 @@ export function BuyFlow({
                 <button type="button" aria-pressed={want === max && max > 0} onClick={() => setAmount(String(max))}>Max</button>
               </div>
 
+              <div className="mode" role="group" aria-label="Who receives">
+                <button type="button" aria-pressed={!remit} onClick={() => setRemit(false)}>USDC to my wallet</button>
+                <button type="button" aria-pressed={remit} disabled={currencies.length < 2} onClick={() => setRemit(true)}>Send to someone&apos;s bank</button>
+              </div>
+
               {currencies.length > 1 && (
                 <div className="cur-tabs" role="group" aria-label="Currency you pay with">
                   {currencies.map((c) => (
@@ -248,7 +331,12 @@ export function BuyFlow({
                     <span>
                       <span className="name">{o.price.toFixed(4)} {o.currency}</span>
                       <br />
-                      <span className="k">{o.rail}, seller {short(o.seller)}, {o.fills} completed sale{o.fills === 1 ? "" : "s"}</span>
+                      <span className="k">
+                        {o.rail}, seller {short(o.seller)}, {o.fills} sale{o.fills === 1 ? "" : "s"}
+                        {o.avgMin !== null ? `, releases in ~${Math.max(1, o.avgMin)} min` : ""}
+                        {o.lost ? `, ${o.lost} dispute${o.lost === 1 ? "" : "s"} lost` : ""}
+                        {o.min > 1 || o.max ? `, orders ${o.min}–${o.max || "any"} USDC` : ""}
+                      </span>
                     </span>
                     <span className="v">
                       {o.available.toFixed(0)} USDC
@@ -264,6 +352,25 @@ export function BuyFlow({
                 </button>
               )}
 
+              {remit && (
+                <div className="remit">
+                  <p className="sub">
+                    You pay {currency}. The USDC never lands in a wallet: it becomes a cash-out offer in your name at the oracle rate,
+                    and the first {payoutCur} buyer pays your recipient directly. If nobody buys, you can take the USDC back on the Sell page.
+                  </p>
+                  <div className="field">
+                    <label htmlFor="po-cur">They receive</label>
+                    <select id="po-cur" value={payoutCur} onChange={(e) => setPayout(e.target.value)}>
+                      {payoutChoices.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="po-to">Their {payoutCur === "BRL" ? "Pix key (pix:name@bank)" : "bank account"}</label>
+                    <input id="po-to" value={payoutTo} placeholder={payoutCur === "BRL" ? "pix:familia@banco.br" : "IBAN"} onChange={(e) => setPayoutTo(e.target.value)} />
+                  </div>
+                </div>
+              )}
+
               {!fixedAccount && !session && (
                 <>
                   <p className="sub mt">Sign in so the USDC can only go to an account you control.</p>
@@ -273,10 +380,19 @@ export function BuyFlow({
                   </div>
                 </>
               )}
-              {testSecret && <p className="secret">Test wallet ready with a USDC trustline. Secret key, to import it elsewhere: <code>{testSecret}</code></p>}
+              {testSecret && (
+                <p className="secret">
+                  Test wallet ready: 0 XLM, with a USDC trustline whose reserve Titian paid. Secret key, to import it elsewhere: <code>{testSecret}</code>
+                </p>
+              )}
+              {needsTrust && account && !fixedAccount && (
+                <button type="button" className="btn ghost wide mt" disabled={making} onClick={sponsorFreighter}>
+                  {making ? "Adding USDC…" : "Add USDC to my wallet: Titian pays the reserve"}
+                </button>
+              )}
 
-              <button className="btn light wide mt" disabled={!!busy || making || !offer || !account || !session || want <= 0} onClick={reserve}>
-                {busy === "reserve" ? "Reserving on-chain…" : `Reserve ${want || 0} USDC`}
+              <button className="btn light wide mt" disabled={!!busy || making || !offer || !account || !session || want <= 0 || (remit && (!payoutCur || payoutTo.trim().length < 3))} onClick={reserve}>
+                {busy === "reserve" ? "Reserving on-chain…" : remit ? `Reserve ${want || 0} USDC to send` : `Reserve ${want || 0} USDC`}
               </button>
               <p className="note">
                 {(feeBps / 100).toFixed(2)}% fee, taken in USDC. The price is checked against the Reflector oracle when you reserve.
@@ -294,8 +410,8 @@ export function BuyFlow({
                 </p>
               ) : (
                 <p className="sub">
-                  Order #{intent.intentId} is frozen, so it cannot expire. The arbiter will send it to you or back to the seller. The
-                  seller can also release it, and a proof still settles it at once.
+                  Order #{intent.intentId} is frozen. A panel of {panel.n} decides it: {panel.k} matching votes send it to you (plus 10% of it
+                  from the seller&apos;s bond) or back to the seller. The seller can also release it, and a proof still settles it at once.
                 </p>
               )}
               <div className="pay-card">
@@ -305,8 +421,25 @@ export function BuyFlow({
                   <dt>To</dt><dd>{intent.payee || "ask the anchor: account unavailable"}</dd>
                   <dt>With</dt><dd>{isDemo ? "Titian Demo Bank (simulated)" : intent.rail}</dd>
                   <dt>Order</dt><dd>#{intent.intentId}</dd>
+                  {intent.onward && <><dt>Then</dt><dd>paid out in {intent.onward} to your recipient</dd></>}
                 </dl>
+                {intent.payee && <PayQr currency={intent.currency} payee={intent.payee} amount={intent.fiatDue} order={intent.intentId} />}
               </div>
+              {step === 3 && (
+                <div className="evidence">
+                  <p className="k">
+                    Panel votes: {ev?.votes.buyer.length ?? 0} for you, {ev?.votes.seller.length ?? 0} for the seller, {panel.k} needed
+                  </p>
+                  {ev?.evidence.map((x, k) => (
+                    <p key={k} className="note-item"><b>{x.by === intent.seller ? "Seller:" : "You:"}</b> {x.note}</p>
+                  ))}
+                  <label htmlFor="ev" className="k">Add a note for the panel (public on-chain: a bank reference, the time you paid, a receipt&apos;s sha256)</label>
+                  <textarea id="ev" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <button type="button" className="btn ghost plain" disabled={!!busy || !note.trim()} onClick={sendNote}>
+                    {busy === "dispute" ? "Recording…" : "Add note"}
+                  </button>
+                </div>
+              )}
               {isDemo ? (
                 <>
                   <button className="btn light wide" disabled={!!busy} onClick={proveDemo}>
@@ -332,7 +465,14 @@ export function BuyFlow({
           {step === 4 && intent && (
             <>
               <div className="done-amt">+{shownUsdc.toFixed(2)} USDC</div>
-              <p className="sub">The escrow released your USDC{usdc(intent.fee) > 0 ? ` (fee ${usdc(intent.fee)} USDC)` : ""}. Checked on-chain:</p>
+              {intent.onward ? (
+                <p className="sub">
+                  Paid. The USDC is now a {intent.onward} cash-out offer in your name at the oracle rate, and the next {intent.onward} buyer
+                  pays your recipient. Track it on the <a href="/sell">Sell page</a>. Checked on-chain:
+                </p>
+              ) : (
+                <p className="sub">The escrow released your USDC{usdc(intent.fee) > 0 ? ` (fee ${usdc(intent.fee)} USDC)` : ""}. Checked on-chain:</p>
+              )}
               <ul className="checks">
                 <li>the transfer record is signed by an attestor this offer trusts</li>
                 <li>{intent.fiatDue} {intent.currency} or more was paid</li>
@@ -365,7 +505,7 @@ export function BuyFlow({
 
       {hero && offer && (
         <aside className="float" aria-label="Oracle check">
-          <div className="k">Reflector oracle, 5-record average</div>
+          <div className="k">Reflector oracle, time-weighted</div>
           <div className="display">{offer.fair.toFixed(4)} {offer.currency}</div>
           <div className="k" style={{ marginTop: 10 }}>Best seller</div>
           <div>{offer.price.toFixed(4)} {offer.currency} ({delta >= 0 ? "+" : ""}{delta.toFixed(1)}%)</div>

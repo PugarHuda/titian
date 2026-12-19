@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
@@ -9,7 +9,7 @@ const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 const USDC = new Asset("USDC", USDC_ISSUER);
 
 type Order = { intentId: number; offerId: number; recipient: string; amount: string; fiatDue: string; currency: string; expires: number; disputed: boolean };
-type Mine = { id: number; currency: string; available: number; price: number };
+type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number };
 
 async function sign(xdr: string, address: string) {
   const r = await (await import("@stellar/freighter-api")).signTransaction(xdr, { networkPassphrase: PASSPHRASE, address });
@@ -34,6 +34,13 @@ export function SellForm() {
   const [mine, setMine] = useState<Mine[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [now, setNow] = useState(0);
+  const [minOrder, setMinOrder] = useState("1");
+  const [maxOrder, setMaxOrder] = useState("");
+  const [gated, setGated] = useState(true);
+  const [policy, setPolicy] = useState({ anchor: "", bondBps: 0 });
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const [notify, setNotify] = useState(false);
+  const seen = useRef<Set<number> | null>(null);
 
   useEffect(() => {
     setFair(null);
@@ -52,12 +59,31 @@ export function SellForm() {
       setUsdc(b ? Number(b.balance) : 0);
     } catch { setUsdc(null); }
     const [o, i] = await Promise.all([
-      fetch("/api/offers").then((r) => r.json()),
+      fetch(`/api/offers?seller=${a}`).then((r) => r.json()),
       fetch(`/api/intents?seller=${a}`).then((r) => r.json()),
     ]);
-    setMine((o.offers ?? []).filter((x: { seller: string }) => x.seller === a));
-    setOrders(i.intents ?? []);
+    setMine(o.offers ?? []);
+    setPolicy({ anchor: o.anchor ?? "", bondBps: o.bondBps ?? 0 });
+    const list: Order[] = i.intents ?? [];
+    // a browser notification for each order that was not there on the last check
+    if (seen.current && Notification?.permission === "granted") {
+      for (const x of list) if (!seen.current.has(x.intentId)) new Notification(`Titian order #${x.intentId}`, { body: `Expect ${x.fiatDue} ${x.currency} for ${Number(x.amount) / 1e7} USDC` });
+    }
+    seen.current = new Set(list.map((x) => x.intentId));
+    setOrders(list);
     setNow(Date.now() / 1000);
+  }
+
+  useEffect(() => {
+    if (!addr || !notify) return;
+    const t = setInterval(() => refresh(), 20_000);
+    return () => clearInterval(t);
+  }, [addr, notify]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function enableNotify() {
+    if (typeof Notification === "undefined") return setMsg({ ok: false, text: "This browser has no notifications: use the feed link instead." });
+    if ((await Notification.requestPermission()) !== "granted") return setMsg({ ok: false, text: "Notifications are blocked for this site." });
+    setNotify(true);
   }
 
   async function connect() {
@@ -100,6 +126,11 @@ export function SellForm() {
       provider: rail,
       payee_hash: Buffer.from(s.hash, "hex"),
       payee_box: Buffer.from(s.box, "hex"),
+      terms: {
+        min_order: BigInt(Math.round((Number(minOrder) || 0) * 1e7)),
+        max_order: BigInt(Math.round((Number(maxOrder) || 0) * 1e7)),
+        gate: gated && policy.anchor ? policy.anchor : undefined,
+      },
     });
     const sent = await tx.signAndSend();
     return {
@@ -110,10 +141,22 @@ export function SellForm() {
     };
   });
 
+  // with no order open, close the offer and take back the bond too; otherwise take what is free
   const withdraw = (o: Mine) => run(`w${o.id}`, async () => {
     const c = await walletClient(addr, (x) => sign(x, addr));
+    if (o.locked === 0) {
+      const sent = await (await c.close_offer({ offer_id: BigInt(o.id) })).signAndSend();
+      return { text: `Closed offer #${o.id}: ${o.available + o.bond} USDC back, bond included.`, hash: sent.sendTransactionResponse?.hash };
+    }
     const sent = await (await c.withdraw({ offer_id: BigInt(o.id), amount: BigInt(Math.round(o.available * 1e7)) })).signAndSend();
-    return { text: `Withdrew ${o.available} USDC from offer #${o.id}.`, hash: sent.sendTransactionResponse?.hash };
+    return { text: `Withdrew ${o.available} USDC from offer #${o.id}. The bond comes back when its open orders finish.`, hash: sent.sendTransactionResponse?.hash };
+  });
+
+  const addNote = (o: Order) => run(`n${o.intentId}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.add_evidence({ by: addr, intent_id: BigInt(o.intentId), note: Buffer.from(notes[o.intentId] ?? "", "utf8") })).signAndSend();
+    setNotes({ ...notes, [o.intentId]: "" });
+    return { text: `Note added to order #${o.intentId} for the panel.`, hash: sent.sendTransactionResponse?.hash };
   });
 
   const release = (o: Order) => run(`r${o.intentId}`, async () => {
@@ -125,7 +168,7 @@ export function SellForm() {
   const dispute = (o: Order) => run(`d${o.intentId}`, async () => {
     const c = await walletClient(addr, (x) => sign(x, addr));
     const sent = await (await c.dispute({ by: addr, intent_id: BigInt(o.intentId) })).signAndSend();
-    return { text: `Order #${o.intentId} is frozen for the arbiter.`, hash: sent.sendTransactionResponse?.hash };
+    return { text: `Order #${o.intentId} is frozen for the dispute panel.`, hash: sent.sendTransactionResponse?.hash };
   });
 
   const delta = fair && Number(price) ? ((Number(price) - fair) / fair) * 100 : null;
@@ -187,6 +230,21 @@ export function SellForm() {
           <input id="payee" placeholder="IBAN, PIX key or account id, exactly as the app shows it" value={payee} onChange={(e) => setPayee(e.target.value)} />
           <span className="hint">Stored on-chain only as a hash. Buyers see it after they reserve.</span>
         </div>
+        <div className="field">
+          <label htmlFor="minmax">Order size, USDC</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input id="minmax" aria-label="Smallest order" inputMode="decimal" value={minOrder} onChange={(e) => setMinOrder(e.target.value)} />
+            <input aria-label="Largest order" inputMode="decimal" placeholder="no maximum" value={maxOrder} onChange={(e) => setMaxOrder(e.target.value)} />
+          </div>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={gated} onChange={(e) => setGated(e.target.checked)} />
+          Only buyers screened by Titian (it co-signs each order and rate-limits accounts). Off: anyone can reserve directly on-chain.
+        </label>
+        <p className="hint">
+          You also lock a bond of {((Number(amount) || 0) * policy.bondBps / 10_000).toFixed(2)} USDC ({policy.bondBps / 100}%). It comes back when you close the
+          offer, minus 10% of any order the dispute panel rules you withheld.
+        </p>
         <button className="btn light wide mt" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
           {busy === "offer" ? "Locking USDC…" : mode === "sell" ? `Lock ${amount} USDC and list it` : `Cash out ${amount} USDC`}
         </button>
@@ -202,6 +260,12 @@ export function SellForm() {
           <h2>Orders to check</h2>
           <p className="sub">Buyers who reserved your USDC. Most settle by themselves when the proof arrives.</p>
           {orders.length === 0 && <p className="sub">No open orders right now.</p>}
+          <p className="note">
+            {notify ? "Checking every 20 seconds; a notification appears for each new order." : (
+              <button type="button" className="linkish" style={{ marginTop: 0 }} onClick={enableNotify}>Notify me of new orders in this browser</button>
+            )}{" "}
+            Or follow <a href={`/api/feed?seller=${addr}`} target="_blank" rel="noreferrer">your order feed</a> in a feed reader, or pipe it to Telegram or email with IFTTT or Zapier.
+          </p>
           {orders.map((o) => (
             <div key={o.intentId} className="order">
               <div className="top-line">
@@ -209,6 +273,12 @@ export function SellForm() {
                 {o.disputed ? <span className="tag hot">in dispute</span> : <span className="tag">{Math.max(0, Math.round((o.expires - now) / 60))} min left</span>}
               </div>
               <span className="hint" style={{ fontSize: "0.8rem", color: "#9ba19f" }}>Buyer {short(o.recipient)}. Check your account before releasing.</span>
+              {o.disputed && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input aria-label={`Note for the panel on order ${o.intentId}`} placeholder="Note for the panel (public)" maxLength={500} value={notes[o.intentId] ?? ""} onChange={(e) => setNotes({ ...notes, [o.intentId]: e.target.value })} />
+                  <button className="btn ghost" disabled={!!busy || !(notes[o.intentId] ?? "").trim()} onClick={() => addNote(o)}>Add note</button>
+                </div>
+              )}
               <div className="actions">
                 <button className="btn light" disabled={!!busy} onClick={() => release(o)}>{busy === `r${o.intentId}` ? "Releasing…" : `${o.fiatDue} ${o.currency} arrived: release`}</button>
                 {!o.disputed && <button className="btn ghost" disabled={!!busy} onClick={() => dispute(o)}>{busy === `d${o.intentId}` ? "Freezing…" : "Dispute"}</button>}
@@ -218,20 +288,26 @@ export function SellForm() {
         </section>
         <section className="panel">
           <h2>Your offers</h2>
+          {mine[0] && (
+            <p className="sub">
+              Your record: {mine[0].fills} sale{mine[0].fills === 1 ? "" : "s"}
+              {mine[0].avgMin !== null ? `, released in ${Math.max(1, mine[0].avgMin)} min on average` : ""}, {mine[0].lost} dispute{mine[0].lost === 1 ? "" : "s"} lost. Buyers see this next to your offers.
+            </p>
+          )}
           {mine.length === 0 && <p className="sub">Nothing listed from this wallet yet.</p>}
           {mine.map((o) => (
             <div key={o.id} className="order">
               <div className="top-line">
-                <span>#{o.id}: {o.available} USDC at {o.price.toFixed(4)} {o.currency}</span>
-                <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy} onClick={() => withdraw(o)}>
-                  {busy === `w${o.id}` ? "Withdrawing…" : "Withdraw"}
+                <span>#{o.id}: {o.available} USDC at {o.price.toFixed(4)} {o.currency}{o.locked ? `, ${o.locked} in orders` : ""}{o.bond ? `, bond ${o.bond}` : ""}</span>
+                <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy || (o.available === 0 && o.locked > 0)} onClick={() => withdraw(o)}>
+                  {busy === `w${o.id}` ? "Withdrawing…" : o.locked === 0 ? "Close, take all back" : "Withdraw free USDC"}
                 </button>
               </div>
             </div>
           ))}
           <p className="note">
-            Reserved USDC stays locked until the buyer proves payment, you release it, or the hour runs out. Completed sales
-            build an on-chain record buyers see next to your offer.
+            Reserved USDC stays locked until the buyer proves payment, you release it, or the hour runs out. A remittance you sent
+            shows here too: it is a cash-out offer in your name until a buyer pays your recipient.
           </p>
         </section>
       </div>
@@ -242,6 +318,7 @@ export function SellForm() {
 function friendly(e: unknown) {
   const m = String((e as Error)?.message ?? e);
   if (m.includes("#3)")) return "That price is more than 3% away from the oracle rate. Move it closer.";
+  if (m.includes("#2)")) return "Check the amounts: the largest order must be at least the smallest.";
   if (m.includes("#4)")) return "The oracle has no rate for that currency on testnet.";
   if (/balance|underfunded|#10\)/i.test(m)) return "Not enough USDC in this wallet.";
   return m.slice(0, 240);

@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { Keypair, WebAuth } from "@stellar/stellar-sdk";
 import { PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
 import { readClient } from "./ramp.ts";
+import { secretFor } from "./secrets.ts";
 
 const secret = () => {
   const s = process.env.ANCHOR_SECRET;
@@ -12,7 +13,7 @@ const secret = () => {
   return s;
 };
 export const anchorKeypair = () => Keypair.fromSecret(secret());
-const macKey = () => createHash("sha256").update("titian-mac|" + secret()).digest();
+const macKey = () => secretFor("MAC");
 
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 const hmac = (data: string) => createHmac("sha256", macKey()).update(data).digest();
@@ -90,7 +91,7 @@ export async function sep24Transaction(id: string, origin: string) {
     amount_in: fmtFiat(st.fiat_due),
     amount_out: fmtUsdc(st.amount - st.fee),
     amount_fee: fmtUsdc(st.fee),
-    message: st.disputed && state === 1 ? `Titian order #${st.intent_id} is in dispute: the arbiter will decide` : `Titian order #${st.intent_id}`,
+    message: st.disputed && state === 1 ? `Titian order #${st.intent_id} is in dispute: the panel will decide` : `Titian order #${st.intent_id}`,
     ...(state !== 1 ? { completed_at: new Date(Number(st.updated) * 1000).toISOString() } : {}),
   };
 }

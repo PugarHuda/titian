@@ -34,6 +34,16 @@ impl MockOracle {
                 }
                 Some(v)
             }
+            // CHF: 2.00 for the 10 minutes before the last minute, 1.00 for the last minute.
+            // Time-weighted that is (60*1 + 600*2)/660 USD; a plain average would say 1.50.
+            Asset::Other(s) if s == symbol_short!("CHF") => {
+                let now = env.ledger().timestamp();
+                Some(vec![
+                    &env,
+                    PriceData { price: 100_000_000_000_000, timestamp: now - 60 },
+                    PriceData { price: 200_000_000_000_000, timestamp: now - 660 },
+                ])
+            }
             _ => None,
         }
     }
@@ -160,16 +170,20 @@ fn offer(t: &T) -> u64 {
     offer_on(t, "wise")
 }
 
+fn open_terms() -> Terms {
+    Terms { min_order: 0, max_order: 0, gate: None }
+}
+
 fn offer_on(t: &T, rail: &str) -> u64 {
     let sealed = Bytes::from_slice(&t.env, b"opaque-ciphertext");
-    t.ramp.create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &Symbol::new(&t.env, rail), &payee_hash(&t.env, "seller-wise-42"), &sealed)
+    t.ramp.create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &Symbol::new(&t.env, rail), &payee_hash(&t.env, "seller-wise-42"), &sealed, &open_terms())
 }
 
 #[test]
 fn happy_path_releases_usdc() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     assert_eq!(t.ramp.intent(&i).fiat_due, 930); // 10 USDC * 0.93 = 9.30 EUR
     let now = t.env.ledger().timestamp();
     let ctx = context(i, "9.30", "seller-wise-42", "EUR", "777", now * 1000);
@@ -189,10 +203,10 @@ fn sep24_status_tracks_intent() {
     let t = setup();
     let o = offer(&t);
     let r = BytesN::from_array(&t.env, &[1u8; 32]);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &Some(r.clone()));
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &Some(r.clone()), &None);
     assert_eq!(t.ramp.sep24_status(&t.buyer, &r).unwrap().state, RefState::Pending);
     let other = Address::generate(&t.env);
-    let dup = t.ramp.try_signal_intent(&t.buyer, &other, &o, &USDC_UNIT, &Some(r.clone()));
+    let dup = t.ramp.try_signal_intent(&t.buyer, &other, &o, &USDC_UNIT, &Some(r.clone()), &None);
     assert_eq!(dup.unwrap_err().unwrap().get_code(), Error::RefAlreadyUsed as u32);
     let now = t.env.ledger().timestamp();
     t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &context(i, "9.30", "seller-wise-42", "EUR", "9", now * 1000), now as u32));
@@ -208,7 +222,7 @@ fn fulfill_err(t: &T, i: u64, ctx: &str) -> u32 {
 fn rejects_bad_claims() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let ms = t.env.ledger().timestamp() * 1000;
     assert_eq!(fulfill_err(&t, i, &context(i, "9.29", "seller-wise-42", "EUR", "1", ms)), Error::AmountTooLow as u32);
     assert_eq!(fulfill_err(&t, i, &context(i, "9.30", "someone-else", "EUR", "1", ms)), Error::WrongRecipient as u32);
@@ -221,7 +235,7 @@ fn rejects_bad_claims() {
 fn rejects_tampered_or_foreign_signature() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let now = t.env.ledger().timestamp();
     let good = context(i, "9.30", "seller-wise-42", "EUR", "1", now * 1000);
     // attestor signed 0.93 EUR; buyer edits the amount upward after signing
@@ -239,10 +253,10 @@ fn payment_cannot_be_reused() {
     let t = setup();
     let o = offer(&t);
     let now = t.env.ledger().timestamp();
-    let i1 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i1 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.fulfill(&i1, &sign(&t.env, &t.sk, &context(i1, "9.30", "seller-wise-42", "EUR", "555", now * 1000), now as u32));
     // the recipient's slot frees up once the first intent settles
-    let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     assert_eq!(fulfill_err(&t, i2, &context(i2, "9.30", "seller-wise-42", "EUR", "555", now * 1000)), Error::PaymentAlreadyUsed as u32);
 }
 
@@ -250,17 +264,17 @@ fn payment_cannot_be_reused() {
 fn one_open_intent_per_recipient() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
-    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::RecipientBusy as u32);
     assert_eq!(t.ramp.open_intent(&t.buyer, &t.buyer), Some(i));
     // a stranger's intent naming the same recipient does not block the recipient's own caller
     let stranger = Address::generate(&t.env);
     let victim = Address::generate(&t.env);
-    t.ramp.signal_intent(&stranger, &victim, &o, &USDC_UNIT, &None);
-    t.ramp.signal_intent(&t.buyer, &victim, &o, &USDC_UNIT, &None);
+    t.ramp.signal_intent(&stranger, &victim, &o, &USDC_UNIT, &None, &None);
+    t.ramp.signal_intent(&t.buyer, &victim, &o, &USDC_UNIT, &None, &None);
     t.ramp.cancel_intent(&i);
-    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
 }
 
 #[test]
@@ -269,10 +283,10 @@ fn sep24_refs_are_namespaced_by_caller() {
     let o = offer(&t);
     let r = BytesN::from_array(&t.env, &[7u8; 32]);
     let attacker = Address::generate(&t.env);
-    t.ramp.signal_intent(&attacker, &attacker, &o, &USDC_UNIT, &Some(r.clone()));
+    t.ramp.signal_intent(&attacker, &attacker, &o, &USDC_UNIT, &Some(r.clone()), &None);
     // the anchor's own ref is unaffected by someone else using the same bytes first
     assert!(t.ramp.sep24_status(&t.buyer, &r).is_none());
-    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &Some(r.clone()));
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &Some(r.clone()), &None);
     assert_eq!(t.ramp.sep24_status(&t.buyer, &r).unwrap().state, RefState::Pending);
 }
 
@@ -282,9 +296,9 @@ fn price_band_enforced() {
     let h = payee_hash(&t.env, "x");
     let b = Bytes::new(&t.env);
     let w = symbol_short!("wise");
-    let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("EUR"), &10_000_000, &w, &h, &b);
+    let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("EUR"), &10_000_000, &w, &h, &b, &open_terms());
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::PriceOutOfBand as u32); // 1.00 vs fair 0.926 = 8% off
-    let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("IDR"), &PRICE, &w, &h, &b);
+    let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("IDR"), &PRICE, &w, &h, &b, &open_terms());
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::NoOraclePrice as u32);
     // the average (1.08) is used, not the 5.00 last tick: fair = 0.9259 EUR per USDC
     assert_eq!(t.ramp.fair_price(&symbol_short!("EUR")), 9_259_259);
@@ -296,13 +310,16 @@ fn price_band_enforced() {
 fn expiry_returns_liquidity() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(40 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(40 * USDC_UNIT), &None, &None);
     assert_eq!(t.ramp.try_withdraw(&o, &(80 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::BadAmount as u32);
     t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 3601);
     let now = t.env.ledger().timestamp();
     assert_eq!(fulfill_err(&t, i, &context(i, "37.20", "seller-wise-42", "EUR", "1", now * 1000)), Error::IntentExpired as u32);
     t.ramp.cancel_intent(&i);
     t.ramp.withdraw(&o, &(100 * USDC_UNIT));
+    // the bond comes back when the offer is closed
+    assert_eq!(t.usdc.balance(&t.seller), 995 * USDC_UNIT);
+    t.ramp.close_offer(&o);
     assert_eq!(t.usdc.balance(&t.seller), 1_000 * USDC_UNIT);
 }
 
@@ -345,7 +362,7 @@ fn verifies_real_reclaim_attestor_signature() {
 fn admin_cannot_swap_attestors_under_an_offer() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     // admin (or whoever steals its key) points the rail at their own attestor...
     let rogue = SigningKey::from_slice(&[9u8; 32]).unwrap();
     t.ramp.set_provider(&symbol_short!("wise"), &spec(&t.env, &[&rogue], 1));
@@ -363,7 +380,7 @@ fn threshold_needs_distinct_attestors() {
     let a2 = SigningKey::from_slice(&[11u8; 32]).unwrap();
     t.ramp.set_provider(&symbol_short!("wise2"), &spec(&t.env, &[&t.sk, &a2], 2));
     let o = offer_on(&t, "wise2");
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let now = t.env.ledger().timestamp();
     let ctx = context(i, "9.30", "seller-wise-42", "EUR", "1", now * 1000);
     let one = t.ramp.try_fulfill(&i, &sign_by(&t.env, &[&t.sk], &ctx, now as u32));
@@ -378,7 +395,7 @@ fn threshold_needs_distinct_attestors() {
 fn seller_can_release_by_hand() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.seller_release(&i);
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT));
     assert_eq!(t.ramp.offer(&o).locked, 0);
@@ -388,20 +405,20 @@ fn seller_can_release_by_hand() {
 fn disputes_freeze_until_the_arbiter_decides() {
     let t = setup();
     let o = offer(&t);
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let stranger = Address::generate(&t.env);
     assert_eq!(t.ramp.try_dispute(&stranger, &i).unwrap_err().unwrap().get_code(), Error::NotParty as u32);
-    assert_eq!(t.ramp.try_resolve(&i, &true).unwrap_err().unwrap().get_code(), Error::NotDisputed as u32);
+    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotDisputed as u32);
     t.ramp.dispute(&t.buyer, &i);
     // past expiry nobody can quietly cancel it
     t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 7200);
     assert_eq!(t.ramp.try_cancel_intent(&i).unwrap_err().unwrap().get_code(), Error::Disputed as u32);
-    t.ramp.resolve(&i, &false);
+    t.ramp.vote(&t.admin, &i, &false);
     let of = t.ramp.offer(&o);
     assert_eq!((of.available, of.locked), (100 * USDC_UNIT, 0));
 
     // an arbiter that never rules: after the window, anyone returns it to the seller
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.dispute(&t.buyer, &i);
     let exp = t.env.ledger().timestamp() + 3600;
     t.env.ledger().set_timestamp(exp + 7 * 86_400);
@@ -411,7 +428,7 @@ fn disputes_freeze_until_the_arbiter_decides() {
     assert_eq!(t.ramp.offer(&o).available, 100 * USDC_UNIT);
 
     // a late but valid proof also settles a dispute
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let created = t.env.ledger().timestamp();
     t.ramp.dispute(&t.seller, &i);
     t.env.ledger().set_timestamp(created + 7200);
@@ -424,21 +441,21 @@ fn disputes_freeze_until_the_arbiter_decides() {
 fn buyer_limits_grow_with_history() {
     let t = setup();
     let sealed = Bytes::from_slice(&t.env, b"x");
-    let o = t.ramp.create_offer(&t.seller, &(500 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &sealed);
+    let o = t.ramp.create_offer(&t.seller, &(500 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &sealed, &open_terms());
     assert_eq!(t.ramp.buyer_limit(&t.buyer), 100 * USDC_UNIT);
-    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &(101 * USDC_UNIT), &None);
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &(101 * USDC_UNIT), &None, &None);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::OverLimit as u32);
     // a seller's manual release does not count: no farming limits with a sock-puppet buyer
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
     t.ramp.seller_release(&i);
     assert_eq!(t.ramp.buyer_limit(&t.buyer), 100 * USDC_UNIT);
     // a proven purchase does
-    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
     let created = t.env.ledger().timestamp();
     let ctx = context(i, "0.93", "seller-wise-42", "EUR", "7", created * 1000);
     t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, created as u32));
     assert_eq!(t.ramp.buyer_limit(&t.buyer), 200 * USDC_UNIT);
-    let r = t.ramp.try_set_policy(&101, &t.admin, &t.admin, &USDC_UNIT, &USDC_UNIT);
+    let r = t.ramp.try_set_policy(&101, &t.admin, &vec![&t.env, t.admin.clone()], &1, &500, &USDC_UNIT, &USDC_UNIT);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::FeeTooHigh as u32);
 }
 
@@ -506,4 +523,204 @@ fn json_str_matches_serde_or_refuses() {
             }
         }
     }
+}
+
+// ---- bond, panel, evidence, order rules, remittance, TWAP ----
+
+#[test]
+fn panel_votes_and_slashes_the_bond() {
+    let t = setup();
+    let (a1, a2, a3) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, a1.clone(), a2.clone(), a3.clone()], &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    let o = offer(&t);
+    assert_eq!(t.ramp.offer(&o).bond, 5 * USDC_UNIT);
+    assert_eq!(t.usdc.balance(&t.seller), 895 * USDC_UNIT);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    t.ramp.vote(&a1, &i, &true);
+    assert_eq!(t.ramp.try_vote(&a1, &i, &true).unwrap_err().unwrap().get_code(), Error::AlreadyVoted as u32);
+    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+    assert_eq!(t.ramp.votes(&i).buyer.len(), 1);
+    // one vote is not a ruling
+    assert_eq!(t.usdc.balance(&t.buyer), 0);
+    // a split panel waits; the second buyer vote decides
+    t.ramp.vote(&a3, &i, &false);
+    t.ramp.vote(&a2, &i, &true);
+    // the buyer gets the USDC plus 10% of it from the seller's bond
+    assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT) + USDC_UNIT);
+    let of = t.ramp.offer(&o);
+    assert_eq!((of.available, of.locked, of.bond), (90 * USDC_UNIT, 0, 4 * USDC_UNIT));
+    assert_eq!(t.ramp.reputation(&t.seller).lost, 1);
+    // the seller takes back the rest, bond included
+    t.ramp.close_offer(&o);
+    assert_eq!(t.usdc.balance(&t.seller), 989 * USDC_UNIT);
+}
+
+#[test]
+fn close_offer_waits_for_open_intents() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    assert_eq!(t.ramp.try_close_offer(&o).unwrap_err().unwrap().get_code(), Error::OfferBusy as u32);
+    t.ramp.cancel_intent(&i);
+    t.ramp.close_offer(&o);
+    assert_eq!(t.usdc.balance(&t.seller), 1_000 * USDC_UNIT);
+}
+
+#[test]
+fn parties_can_attach_evidence() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    t.ramp.add_evidence(&t.buyer, &i, &Bytes::from_slice(&t.env, b"bank ref 8841, sha256 of receipt: 9f2c..."));
+    t.ramp.add_evidence(&t.seller, &i, &Bytes::from_slice(&t.env, b"nothing arrived as of 14:05"));
+    let stranger = Address::generate(&t.env);
+    let r = t.ramp.try_add_evidence(&stranger, &i, &Bytes::from_slice(&t.env, b"x"));
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::NotParty as u32);
+    let long = Bytes::from_slice(&t.env, &[b'a'; 513]);
+    assert_eq!(t.ramp.try_add_evidence(&t.buyer, &i, &long).unwrap_err().unwrap().get_code(), Error::FieldTooLarge as u32);
+    let ev = t.ramp.evidence(&i);
+    assert_eq!((ev.len(), ev.get(1).unwrap().by), (2, t.seller.clone()));
+}
+
+#[test]
+fn offer_rules_size_and_gate() {
+    let t = setup();
+    let gate = Address::generate(&t.env);
+    let terms = Terms { min_order: 5 * USDC_UNIT, max_order: 20 * USDC_UNIT, gate: Some(gate.clone()) };
+    let sealed = Bytes::from_slice(&t.env, b"x");
+    let o = t.ramp.create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &terms);
+    for a in [USDC_UNIT, 21 * USDC_UNIT] {
+        let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &a, &None, &None);
+        assert_eq!(r.unwrap_err().unwrap().get_code(), Error::OrderSize as u32);
+    }
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(5 * USDC_UNIT), &None, &None);
+    // the gate had to co-sign
+    assert!(t.env.auths().iter().any(|(a, _)| *a == gate));
+    let bad = Terms { min_order: 10, max_order: 5, gate: None };
+    let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &bad);
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::BadAmount as u32);
+}
+
+#[test]
+fn remittance_becomes_a_cash_out_offer() {
+    let t = setup();
+    let o = offer(&t);
+    let family = Address::generate(&t.env);
+    let onward = Onward { currency: symbol_short!("GBP"), provider: symbol_short!("wise"), payee_hash: payee_hash(&t.env, "gb-acct"), payee_box: Bytes::from_slice(&t.env, b"sealed") };
+    // a currency the oracle cannot price is refused up front
+    let mut no_price = onward.clone();
+    no_price.currency = symbol_short!("IDR");
+    let r = t.ramp.try_signal_intent(&t.buyer, &family, &o, &(10 * USDC_UNIT), &None, &Some(no_price));
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::NoOraclePrice as u32);
+
+    let i = t.ramp.signal_intent(&t.buyer, &family, &o, &(10 * USDC_UNIT), &None, &Some(onward));
+    let created = t.env.ledger().timestamp();
+    let ctx = context(i, "9.30", "seller-wise-42", "EUR", "r1", created * 1000);
+    t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, created as u32));
+    // nothing landed in a wallet: it is an offer in the family's name at the oracle rate
+    assert_eq!(t.usdc.balance(&family), 0);
+    let cash = t.ramp.offer(&1);
+    assert_eq!((cash.seller.clone(), cash.currency, cash.price_e7, cash.available, cash.bond), (family.clone(), symbol_short!("GBP"), 8_000_000, net(10 * USDC_UNIT), 0));
+    t.ramp.close_offer(&1);
+    assert_eq!(t.usdc.balance(&family), net(10 * USDC_UNIT));
+}
+
+#[test]
+fn reference_price_is_time_weighted() {
+    let t = setup();
+    // (60*1.00 + 600*2.00) / 660 USD per CHF -> 0.5238095 CHF per USDC
+    assert_eq!(t.ramp.fair_price(&symbol_short!("CHF")), 5_238_095);
+}
+
+#[test]
+fn seller_stats_track_release_time() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 120);
+    t.ramp.seller_release(&i);
+    let r = t.ramp.reputation(&t.seller);
+    assert_eq!((r.fills, r.secs, r.lost), (1, 120, 0));
+}
+
+/// Random sequences of every state-changing call. After each step the contract must hold
+/// exactly what its offers account for: available + locked + bond, summed over all offers.
+#[test]
+fn escrow_always_backs_every_offer() {
+    let t = setup();
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&t.seller, &(100_000 * USDC_UNIT));
+    let buyers: std::vec::Vec<Address> = (0..10).map(|_| Address::generate(&t.env)).collect();
+    let sealed = Bytes::from_slice(&t.env, b"s");
+    let mut rng = Lcg(2026);
+    let mut open: std::vec::Vec<u64> = std::vec::Vec::new();
+    let mut pid = 0u32;
+    for _ in 0..600 {
+        let pick = |rng: &mut Lcg, n: usize| (rng.next() % n.max(1) as u64) as usize;
+        let offers = t.ramp.offer_count();
+        match rng.next() % 13 {
+            0 => {
+                let a = (10 + rng.next() % 50) as i128 * USDC_UNIT;
+                let _ = t.ramp.try_create_offer(&t.seller, &a, &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &sealed, &open_terms());
+            }
+            1 | 2 | 10 | 11 | 12 if offers > 0 => {
+                let b = &buyers[pick(&mut rng, buyers.len())];
+                let a = (1 + rng.next() % 20) as i128 * USDC_UNIT;
+                let onward = (rng.next() % 4 == 0).then(|| Onward { currency: symbol_short!("GBP"), provider: symbol_short!("wise"), payee_hash: payee_hash(&t.env, "g"), payee_box: sealed.clone() });
+                if let Ok(Ok(i)) = t.ramp.try_signal_intent(b, b, &(rng.next() % offers), &a, &None, &onward) {
+                    open.push(i);
+                }
+            }
+            3 if !open.is_empty() => {
+                let i = open[pick(&mut rng, open.len())];
+                if let Ok(Ok(it)) = t.ramp.try_intent(&i) {
+                    let of = t.ramp.offer(&it.offer_id);
+                    if of.currency == symbol_short!("EUR") {
+                        pid += 1;
+                        let due = format!("{}.{:02}", it.fiat_due / 100, it.fiat_due % 100);
+                        let ctx = context(i, &due, "seller-wise-42", "EUR", &format!("p{pid}"), it.created * 1000);
+                        let _ = t.ramp.try_fulfill(&i, &sign(&t.env, &t.sk, &ctx, it.created as u32));
+                    }
+                }
+            }
+            4 if !open.is_empty() => {
+                let _ = t.ramp.try_seller_release(&open[pick(&mut rng, open.len())]);
+            }
+            5 if !open.is_empty() => {
+                let i = open[pick(&mut rng, open.len())];
+                if let Ok(Ok(it)) = t.ramp.try_intent(&i) {
+                    let _ = t.ramp.try_dispute(&it.recipient, &i);
+                }
+            }
+            6 if !open.is_empty() => {
+                let to_buyer = rng.next() % 2 == 0;
+                let _ = t.ramp.try_vote(&t.admin, &open[pick(&mut rng, open.len())], &to_buyer);
+            }
+            7 => {
+                t.env.ledger().set_timestamp(t.env.ledger().timestamp() + rng.next() % 5_000);
+                if !open.is_empty() {
+                    let _ = t.ramp.try_cancel_intent(&open[pick(&mut rng, open.len())]);
+                }
+            }
+            8 if offers > 0 => {
+                let o = rng.next() % offers;
+                let a = (1 + rng.next() % 30) as i128 * USDC_UNIT;
+                let _ = t.ramp.try_withdraw(&o, &a);
+            }
+            9 if offers > 0 => {
+                let _ = t.ramp.try_close_offer(&(rng.next() % offers));
+            }
+            _ => {}
+        }
+        open.retain(|i| t.ramp.try_intent(i).is_ok());
+        let mut held = 0i128;
+        for o in 0..t.ramp.offer_count() {
+            let of = t.ramp.offer(&o);
+            assert!(of.available >= 0 && of.locked >= 0 && of.bond >= 0);
+            held += of.available + of.locked + of.bond;
+        }
+        assert_eq!(t.usdc.balance(&t.ramp.address), held);
+    }
+    // the run must have exercised the paths, not just failed calls
+    assert!(t.ramp.intent_count() > 50 && t.ramp.offer_count() > 10);
 }

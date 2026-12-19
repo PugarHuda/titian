@@ -9,8 +9,8 @@
 //! Trust model: the admin only curates payment rails. An offer copies its rail's rules
 //! (attestors, threshold, field names) when it is created, so a later admin change can never
 //! release that seller's USDC. If a proof cannot be produced, the seller can release by hand,
-//! and either party can raise a dispute that only an arbiter can settle, and only to the
-//! buyer or back to the seller.
+//! and either party can raise a dispute that a k-of-n arbiter panel settles, and only to the
+//! buyer or back to the seller. Sellers post a bond; losing a dispute costs them part of it.
 #![no_std]
 
 mod oracle;
@@ -61,6 +61,10 @@ pub enum Error {
     Disputed = 24,
     NotDisputed = 25,
     FeeTooHigh = 26,
+    OrderSize = 27,
+    AlreadyVoted = 28,
+    NotArbiter = 29,
+    OfferBusy = 30,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -68,6 +72,12 @@ const MAX_FEE_BPS: u32 = 100;
 /// How long the arbiter has to rule after a disputed intent's expiry. After that anyone may
 /// cancel it back to the seller, so a dispute cannot freeze liquidity forever.
 const DISPUTE_WINDOW: u64 = 7 * 86_400;
+/// Share of a disputed amount paid to the buyer from the seller's bond when the panel rules
+/// for the buyer: 10%.
+const SLASH_BPS: i128 = 1_000;
+/// Evidence notes per intent, and bytes per note.
+const MAX_EVIDENCE: u32 = 8;
+const MAX_NOTE: u32 = 512;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,8 +89,13 @@ pub struct Config {
     pub band_bps: u32,
     /// Seconds a buyer has to pay and prove before liquidity returns to the seller.
     pub intent_ttl: u64,
-    /// Settles disputes: can only send an intent's USDC to its buyer or back to its seller.
-    pub arbiter: Address,
+    /// Dispute panel: `arbiter_k` matching votes settle a dispute, only to the buyer or back to
+    /// the seller.
+    pub arbiters: Vec<Address>,
+    pub arbiter_k: u32,
+    /// Bond a seller posts with an offer, basis points of its size. Slashed toward a buyer
+    /// the panel rules for, returned when the offer closes.
+    pub bond_bps: u32,
     /// Protocol fee on released USDC, basis points (capped at MAX_FEE_BPS).
     pub fee_bps: u32,
     pub fee_to: Address,
@@ -132,6 +147,50 @@ pub struct Offer {
     pub available: i128,
     /// USDC held by open intents.
     pub locked: i128,
+    /// Seller's bond, on top of `available` + `locked`.
+    pub bond: i128,
+    pub min_order: i128,
+    /// 0 = no maximum.
+    pub max_order: i128,
+    /// If set, this address must co-sign every intent (an anchor that rate-limits buyers,
+    /// like ZKP2P's gating service). Unset = anyone may reserve.
+    pub gate: Option<Address>,
+}
+
+/// Seller-chosen order rules for a new offer.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Terms {
+    pub min_order: i128,
+    pub max_order: i128,
+    pub gate: Option<Address>,
+}
+
+/// Where a buyer's USDC goes next instead of their wallet: a cash-out offer in the
+/// recipient's name at the oracle rate. EUR in, BRL out to someone else's bank: a remittance
+/// through two peer-to-peer legs.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Onward {
+    pub currency: Symbol,
+    pub provider: Symbol,
+    pub payee_hash: BytesN<32>,
+    pub payee_box: Bytes,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Evidence {
+    pub by: Address,
+    pub note: Bytes,
+    pub at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Votes {
+    pub buyer: Vec<Address>,
+    pub seller: Vec<Address>,
 }
 
 #[contracttype]
@@ -149,8 +208,10 @@ pub struct Intent {
     pub sep24_ref: Option<BytesN<32>>,
     /// Protocol fee taken from `amount` on release, fixed when the intent is made.
     pub fee: i128,
-    /// Frozen until the arbiter resolves it (or the seller releases, or a proof arrives).
+    /// Frozen until the panel resolves it (or the seller releases, or a proof arrives).
     pub disputed: bool,
+    /// Empty, or the one place the USDC goes instead of the recipient's wallet.
+    pub onward: Vec<Onward>,
 }
 
 /// SEP-24 status kept on-chain, so the anchor server needs no database.
@@ -180,6 +241,10 @@ pub struct RefStatus {
 pub struct Reputation {
     pub fills: u32,
     pub volume: i128,
+    /// Sum of seconds from reservation to release, over `fills`.
+    pub secs: u64,
+    /// Disputes the panel decided against this seller.
+    pub lost: u32,
 }
 
 /// A Reclaim claim as returned by the js-sdk (`proof.claimData` + its signatures).
@@ -215,6 +280,8 @@ enum Key {
     /// Open intent id per (caller, recipient). One at a time limits free liquidity locking;
     /// scoping by caller means a stranger's intents cannot lock a recipient out of the anchor.
     Open(Address, Address),
+    Evidence(u64),
+    Votes(u64),
 }
 
 #[contractevent]
@@ -257,6 +324,29 @@ pub struct IntentDisputed {
     #[topic]
     pub intent_id: u64,
     pub by: Address,
+}
+
+#[contractevent]
+pub struct EvidenceAdded {
+    #[topic]
+    pub intent_id: u64,
+    pub by: Address,
+}
+
+#[contractevent]
+pub struct VoteCast {
+    #[topic]
+    pub intent_id: u64,
+    pub arbiter: Address,
+    pub to_buyer: bool,
+}
+
+#[contractevent]
+pub struct BondSlashed {
+    #[topic]
+    pub intent_id: u64,
+    pub seller: Address,
+    pub amount: i128,
 }
 
 #[contract]
@@ -315,29 +405,32 @@ fn field<'a>(env: &Env, ctx: &'a [u8], key: &Bytes) -> &'a [u8] {
 const TWAP_RECORDS: u32 = 5;
 
 /// Reflector forex quotes USD per 1 unit of `currency`; we want `currency` per 1 USDC.
-/// Uses the average of the last few records, so one bad update cannot move the band.
+/// Time-weighted average of the last few records (newest first): each price counts for as
+/// long as it was the current one, so one bad update cannot move the band.
 fn fair_price_e7(env: &Env, c: &Config, currency: &Symbol) -> i128 {
     let o = ReflectorClient::new(env, &c.oracle);
     let asset = Asset::Other(currency.clone());
-    let mut sum = 0i128;
-    let mut n = 0i128;
+    let (mut sum_w, mut sum_pw) = (0i128, 0i128);
     if let Some(ps) = o.prices(&asset, &TWAP_RECORDS) {
+        let mut until = env.ledger().timestamp();
         for p in ps.iter().take(TWAP_RECORDS as usize) {
             if p.price > 0 {
-                sum += p.price;
-                n += 1;
+                let w = until.saturating_sub(p.timestamp).max(1) as i128;
+                sum_w += w;
+                sum_pw += p.price * w;
+                until = p.timestamp.min(until);
             }
         }
     }
-    if n == 0 {
+    if sum_w == 0 {
         let p = o.lastprice(&asset).unwrap_or_else(|| panic_with_error!(env, Error::NoOraclePrice));
-        sum = p.price;
-        n = 1;
+        sum_w = 1;
+        sum_pw = p.price;
     }
-    if sum <= 0 {
+    if sum_pw <= 0 {
         panic_with_error!(env, Error::NoOraclePrice);
     }
-    10i128.pow(o.decimals()) * PRICE_SCALE * n / sum
+    10i128.pow(o.decimals()) * PRICE_SCALE * sum_w / sum_pw
 }
 
 fn buyer_limit(env: &Env, c: &Config, recipient: &Address) -> i128 {
@@ -345,11 +438,18 @@ fn buyer_limit(env: &Env, c: &Config, recipient: &Address) -> i128 {
     (c.base_limit * (1 + r.fills as i128)).min(c.max_limit)
 }
 
-fn bump_rep(env: &Env, key: Key, amount: i128) {
+fn bump_rep(env: &Env, key: Key, amount: i128, secs: u64) {
     let mut rep: Reputation = env.storage().persistent().get(&key).unwrap_or_default();
     rep.fills += 1;
     rep.volume += amount;
+    rep.secs += secs;
     save(env, &key, &rep);
+}
+
+fn party(env: &Env, by: &Address, i: &Intent, o: &Offer) {
+    if *by != i.caller && *by != i.recipient && *by != o.seller {
+        panic_with_error!(env, Error::NotParty);
+    }
 }
 
 /// Pays out an intent to its buyer: fee to the protocol, the rest to the recipient.
@@ -362,9 +462,10 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     o.locked -= i.amount;
     save(env, &Key::Offer(i.offer_id), &o);
     close(env, intent_id, i);
-    bump_rep(env, Key::Rep(o.seller.clone()), i.amount);
+    let secs = env.ledger().timestamp().saturating_sub(i.created);
+    bump_rep(env, Key::Rep(o.seller.clone()), i.amount, secs);
     if proven {
-        bump_rep(env, Key::Buyer(i.recipient.clone()), i.amount);
+        bump_rep(env, Key::Buyer(i.recipient.clone()), i.amount, secs);
     }
     let c = cfg(env);
     let t = token::Client::new(env, &c.usdc);
@@ -373,8 +474,34 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     let mut done = i.clone();
     done.fee = fee;
     set_ref(env, &done, intent_id, RefState::Completed);
-    t.transfer(&me, &i.recipient, &(i.amount - fee));
-    IntentFulfilled { intent_id, recipient: i.recipient.clone(), amount: i.amount - fee, payment_id }.publish(env);
+    let net = i.amount - fee;
+    match i.onward.first() {
+        // remittance: the USDC never leaves escrow; it becomes the recipient's cash-out offer
+        Some(w) => {
+            let spec: ProviderSpec = load(env, &Key::Provider(w.provider.clone()));
+            let price_e7 = fair_price_e7(env, &c, &w.currency);
+            let id = next_id(env, Key::NextOffer);
+            let offer = Offer {
+                seller: i.recipient.clone(),
+                currency: w.currency.clone(),
+                price_e7,
+                provider: w.provider.clone(),
+                spec,
+                payee_hash: w.payee_hash.clone(),
+                payee_box: w.payee_box.clone(),
+                available: net,
+                locked: 0,
+                bond: 0,
+                min_order: 0,
+                max_order: 0,
+                gate: o.gate.clone(),
+            };
+            save(env, &Key::Offer(id), &offer);
+            OfferCreated { offer_id: id, seller: i.recipient.clone(), currency: w.currency.clone(), price_e7, amount: net }.publish(env);
+        }
+        None => t.transfer(&me, &i.recipient, &net),
+    }
+    IntentFulfilled { intent_id, recipient: i.recipient.clone(), amount: net, payment_id }.publish(env);
 }
 
 /// Returns an intent's USDC to its offer.
@@ -475,7 +602,9 @@ impl Ramp {
             oracle,
             band_bps,
             intent_ttl,
-            arbiter: admin.clone(),
+            arbiters: Vec::from_array(&env, [admin.clone()]),
+            arbiter_k: 1,
+            bond_bps: 500,
             fee_bps: 25,
             fee_to: admin,
             base_limit: 100 * USDC_UNIT,
@@ -491,19 +620,23 @@ impl Ramp {
         save(&env, &Key::Provider(name), &spec);
     }
 
-    /// Fee (capped at 1%), arbiter and buyer limits. Applies to intents made afterwards.
-    pub fn set_policy(env: Env, fee_bps: u32, fee_to: Address, arbiter: Address, base_limit: i128, max_limit: i128) {
+    /// Fee (capped at 1%), dispute panel, seller bond and buyer limits. Applies to intents
+    /// and offers made afterwards (and to votes on open disputes).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_policy(env: Env, fee_bps: u32, fee_to: Address, arbiters: Vec<Address>, arbiter_k: u32, bond_bps: u32, base_limit: i128, max_limit: i128) {
         let mut c = cfg(&env);
         c.admin.require_auth();
         if fee_bps > MAX_FEE_BPS {
             panic_with_error!(&env, Error::FeeTooHigh);
         }
-        if base_limit <= 0 || max_limit < base_limit {
+        if base_limit <= 0 || max_limit < base_limit || arbiter_k == 0 || arbiter_k > arbiters.len() || bond_bps > 10_000 {
             panic_with_error!(&env, Error::BadAmount);
         }
         c.fee_bps = fee_bps;
         c.fee_to = fee_to;
-        c.arbiter = arbiter;
+        c.arbiters = arbiters;
+        c.arbiter_k = arbiter_k;
+        c.bond_bps = bond_bps;
         c.base_limit = base_limit;
         c.max_limit = max_limit;
         env.storage().instance().set(&Key::Config, &c);
@@ -519,6 +652,8 @@ impl Ramp {
 
     // ---- sellers ----
 
+    /// Locks `amount` USDC for sale plus a bond of `bond_bps` of it.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_offer(
         env: Env,
         seller: Address,
@@ -528,9 +663,10 @@ impl Ramp {
         provider: Symbol,
         payee_hash: BytesN<32>,
         payee_box: Bytes,
+        terms: Terms,
     ) -> u64 {
         seller.require_auth();
-        if amount <= 0 || price_e7 <= 0 {
+        if amount <= 0 || price_e7 <= 0 || terms.min_order < 0 || terms.max_order < 0 || (terms.max_order > 0 && terms.max_order < terms.min_order) {
             panic_with_error!(&env, Error::BadAmount);
         }
         let spec: ProviderSpec = env
@@ -543,9 +679,24 @@ impl Ramp {
         }
         let c = cfg(&env);
         check_band(&env, &c, &currency, price_e7);
-        token::Client::new(&env, &c.usdc).transfer(&seller, &env.current_contract_address(), &amount);
+        let bond = amount * c.bond_bps as i128 / 10_000;
+        token::Client::new(&env, &c.usdc).transfer(&seller, &env.current_contract_address(), &(amount + bond));
         let id = next_id(&env, Key::NextOffer);
-        let offer = Offer { seller: seller.clone(), currency: currency.clone(), price_e7, provider, spec, payee_hash, payee_box, available: amount, locked: 0 };
+        let offer = Offer {
+            seller: seller.clone(),
+            currency: currency.clone(),
+            price_e7,
+            provider,
+            spec,
+            payee_hash,
+            payee_box,
+            available: amount,
+            locked: 0,
+            bond,
+            min_order: terms.min_order,
+            max_order: terms.max_order,
+            gate: terms.gate,
+        };
         save(&env, &Key::Offer(id), &offer);
         OfferCreated { offer_id: id, seller, currency, price_e7, amount }.publish(&env);
         id
@@ -571,15 +722,40 @@ impl Ramp {
         token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &o.seller, &amount);
     }
 
+    /// Takes back everything, bond included. Only once no intent holds any of it.
+    pub fn close_offer(env: Env, offer_id: u64) {
+        let mut o: Offer = load(&env, &Key::Offer(offer_id));
+        o.seller.require_auth();
+        if o.locked > 0 {
+            panic_with_error!(&env, Error::OfferBusy);
+        }
+        let all = o.available + o.bond;
+        o.available = 0;
+        o.bond = 0;
+        save(&env, &Key::Offer(offer_id), &o);
+        if all > 0 {
+            token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &o.seller, &all);
+        }
+    }
+
     // ---- buyers ----
 
     /// Reserves `amount` USDC of an offer for `recipient`. `caller` signs: the buyer
-    /// in the web app, or the anchor server for a SEP-24 deposit.
-    pub fn signal_intent(env: Env, caller: Address, recipient: Address, offer_id: u64, amount: i128, sep24_ref: Option<BytesN<32>>) -> u64 {
+    /// in the web app, or the anchor server for a SEP-24 deposit. With `onward`, the USDC
+    /// becomes a cash-out offer in the recipient's name instead of landing in their wallet.
+    pub fn signal_intent(env: Env, caller: Address, recipient: Address, offer_id: u64, amount: i128, sep24_ref: Option<BytesN<32>>, onward: Option<Onward>) -> u64 {
         caller.require_auth();
         let mut o: Offer = load(&env, &Key::Offer(offer_id));
+        if let Some(g) = &o.gate {
+            if *g != caller {
+                g.require_auth();
+            }
+        }
         if amount <= 0 {
             panic_with_error!(&env, Error::BadAmount);
+        }
+        if amount < o.min_order || (o.max_order > 0 && amount > o.max_order) {
+            panic_with_error!(&env, Error::OrderSize);
         }
         if amount > o.available {
             panic_with_error!(&env, Error::InsufficientLiquidity);
@@ -590,6 +766,16 @@ impl Ramp {
         }
         // re-check at the moment the buyer commits: a stale price cannot be sold
         check_band(&env, &c, &o.currency, o.price_e7);
+        if let Some(w) = &onward {
+            // fail now, not at release: the rail must exist and the currency must be priced
+            if !env.storage().persistent().has(&Key::Provider(w.provider.clone())) {
+                panic_with_error!(&env, Error::UnknownProvider);
+            }
+            if w.payee_box.len() as usize > proof::MAX_FIELD {
+                panic_with_error!(&env, Error::FieldTooLarge);
+            }
+            fair_price_e7(&env, &c, &w.currency);
+        }
         let due = fiat_due(amount, o.price_e7, o.spec.fiat_decimals);
         o.available -= amount;
         o.locked += amount;
@@ -607,7 +793,7 @@ impl Ramp {
             panic_with_error!(&env, Error::RecipientBusy);
         }
         let fee = amount * c.fee_bps as i128 / 10_000;
-        let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref, fee, disputed: false };
+        let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref, fee, disputed: false, onward: Vec::from_iter(&env, onward) };
         save(&env, &Key::Intent(id), &intent);
         save(&env, &open, &id);
         set_ref(&env, &intent, id, RefState::Pending);
@@ -643,9 +829,7 @@ impl Ramp {
         by.require_auth();
         let mut i: Intent = load(&env, &Key::Intent(intent_id));
         let o: Offer = load(&env, &Key::Offer(i.offer_id));
-        if by != i.caller && by != i.recipient && by != o.seller {
-            panic_with_error!(&env, Error::NotParty);
-        }
+        party(&env, &by, &i, &o);
         if env.ledger().timestamp() > i.expires {
             panic_with_error!(&env, Error::IntentExpired);
         }
@@ -655,16 +839,59 @@ impl Ramp {
         IntentDisputed { intent_id, by }.publish(&env);
     }
 
-    /// The arbiter settles a dispute: to the buyer, or back to the seller. Nowhere else.
-    pub fn resolve(env: Env, intent_id: u64, to_buyer: bool) {
-        cfg(&env).arbiter.require_auth();
+    /// A party attaches a short note to an open intent for the panel: what happened, a
+    /// bank reference, or the sha256 of a screenshot they can show. Public, so keep it free
+    /// of personal data.
+    pub fn add_evidence(env: Env, by: Address, intent_id: u64, note: Bytes) {
+        by.require_auth();
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let o: Offer = load(&env, &Key::Offer(i.offer_id));
+        party(&env, &by, &i, &o);
+        let key = Key::Evidence(intent_id);
+        let mut list: Vec<Evidence> = env.storage().persistent().get(&key).unwrap_or(Vec::new(&env));
+        if note.is_empty() || note.len() > MAX_NOTE || list.len() >= MAX_EVIDENCE {
+            panic_with_error!(&env, Error::FieldTooLarge);
+        }
+        list.push_back(Evidence { by: by.clone(), note, at: env.ledger().timestamp() });
+        save(&env, &key, &list);
+        EvidenceAdded { intent_id, by }.publish(&env);
+    }
+
+    /// One panel member's vote on a dispute. When `arbiter_k` votes agree, it executes: to
+    /// the buyer (plus 10% of the amount from the seller's bond), or back to the seller.
+    pub fn vote(env: Env, arbiter: Address, intent_id: u64, to_buyer: bool) {
+        arbiter.require_auth();
+        let c = cfg(&env);
+        if !c.arbiters.contains(&arbiter) {
+            panic_with_error!(&env, Error::NotArbiter);
+        }
         let i: Intent = load(&env, &Key::Intent(intent_id));
         if !i.disputed {
             panic_with_error!(&env, Error::NotDisputed);
         }
-        if to_buyer {
-            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"arbiter"), true);
-        } else {
+        let key = Key::Votes(intent_id);
+        let mut v: Votes = env.storage().persistent().get(&key).unwrap_or(Votes { buyer: Vec::new(&env), seller: Vec::new(&env) });
+        if v.buyer.contains(&arbiter) || v.seller.contains(&arbiter) {
+            panic_with_error!(&env, Error::AlreadyVoted);
+        }
+        if to_buyer { v.buyer.push_back(arbiter.clone()) } else { v.seller.push_back(arbiter.clone()) }
+        save(&env, &key, &v);
+        VoteCast { intent_id, arbiter, to_buyer }.publish(&env);
+        if v.buyer.len() >= c.arbiter_k {
+            let mut o: Offer = load(&env, &Key::Offer(i.offer_id));
+            let slash = o.bond.min(i.amount * SLASH_BPS / 10_000);
+            o.bond -= slash;
+            save(&env, &Key::Offer(i.offer_id), &o);
+            let rk = Key::Rep(o.seller.clone());
+            let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
+            rep.lost += 1;
+            save(&env, &rk, &rep);
+            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"panel"), true);
+            if slash > 0 {
+                token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &i.recipient, &slash);
+                BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(&env);
+            }
+        } else if v.seller.len() >= c.arbiter_k {
             unwind(&env, intent_id, &i);
         }
     }
@@ -673,7 +900,8 @@ impl Ramp {
     /// Anyone may submit (a relayer can pay the fee); the claim is bound to this intent.
     pub fn fulfill(env: Env, intent_id: u64, p: Proof) {
         let i: Intent = load(&env, &Key::Intent(intent_id));
-        // a disputed intent stays provable: a late proof settles the dispute
+        // a disputed intent stays provable: a late proof settles the dispute (no slash: the
+        // panel never ruled)
         if !i.disputed && env.ledger().timestamp() > i.expires {
             panic_with_error!(&env, Error::IntentExpired);
         }
@@ -768,6 +996,12 @@ impl Ramp {
     }
     pub fn sep24_status(env: Env, caller: Address, sep24_ref: BytesN<32>) -> Option<RefStatus> {
         env.storage().persistent().get(&Key::Ref(caller, sep24_ref))
+    }
+    pub fn evidence(env: Env, intent_id: u64) -> Vec<Evidence> {
+        env.storage().persistent().get(&Key::Evidence(intent_id)).unwrap_or(Vec::new(&env))
+    }
+    pub fn votes(env: Env, intent_id: u64) -> Votes {
+        env.storage().persistent().get(&Key::Votes(intent_id)).unwrap_or(Votes { buyer: Vec::new(&env), seller: Vec::new(&env) })
     }
     pub fn reputation(env: Env, seller: Address) -> Reputation {
         env.storage().persistent().get(&Key::Rep(seller)).unwrap_or_default()

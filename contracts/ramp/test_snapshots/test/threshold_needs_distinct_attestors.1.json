@@ -279,6 +279,32 @@
                 },
                 {
                   "bytes": "6f70617175652d63697068657274657874"
+                },
+                {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "gate"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_order"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "min_order"
+                      },
+                      "val": {
+                        "i128": "0"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -297,7 +323,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                     },
                     {
-                      "i128": "1000000000"
+                      "i128": "1050000000"
                     }
                   ]
                 }
@@ -329,6 +355,7 @@
                 {
                   "i128": "100000000"
                 },
+                "void",
                 "void"
               ]
             }
@@ -546,6 +573,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "lost"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "volume"
                     },
                     "val": {
@@ -590,6 +633,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "bond"
+                    },
+                    "val": {
+                      "i128": "50000000"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "currency"
                     },
                     "val": {
@@ -598,7 +649,29 @@
                   },
                   {
                     "key": {
+                      "symbol": "gate"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "locked"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_order"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "min_order"
                     },
                     "val": {
                       "i128": "0"
@@ -981,6 +1054,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "lost"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "volume"
                     },
                     "val": {
@@ -1057,10 +1146,22 @@
                           },
                           {
                             "key": {
-                              "symbol": "arbiter"
+                              "symbol": "arbiter_k"
                             },
                             "val": {
-                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                              "u32": 1
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "arbiters"
+                            },
+                            "val": {
+                              "vec": [
+                                {
+                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                                }
+                              ]
                             }
                           },
                           {
@@ -1077,6 +1178,14 @@
                             },
                             "val": {
                               "i128": "1000000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "bond_bps"
+                            },
+                            "val": {
+                              "u32": 500
                             }
                           },
                           {
@@ -1240,7 +1349,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "9000000000"
+                      "i128": "8950000000"
                     }
                   },
                   {
@@ -1344,7 +1453,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "900000000"
+                      "i128": "950000000"
                     }
                   },
                   {

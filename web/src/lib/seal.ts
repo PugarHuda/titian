@@ -1,14 +1,11 @@
 // Seller payment details stay off-chain in the clear. The offer stores keccak256(payee),
 // which the contract matches against the proof, plus the payee sealed with AES-256-GCM under
 // a key only this anchor holds. The anchor opens it only for a buyer with an open order.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { keccak256, toUtf8Bytes } from "ethers";
+import { secretFor } from "./secrets.ts";
 
-const key = () => {
-  const s = process.env.ANCHOR_SECRET;
-  if (!s) throw new Error("ANCHOR_SECRET not set");
-  return createHash("sha256").update("titian-seal|" + s).digest();
-};
+const key = () => secretFor("SEAL");
 
 export const payeeHash = (payee: string) => Buffer.from(keccak256(toUtf8Bytes(payee)).slice(2), "hex");
 

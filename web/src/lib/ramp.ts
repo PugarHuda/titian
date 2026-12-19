@@ -38,9 +38,14 @@ export type Offer = {
   payee_box: Buffer;
   available: bigint;
   locked: bigint;
+  bond: bigint;
+  min_order: bigint;
+  max_order: bigint;
+  gate?: string | null;
 };
 
-export async function listOffers(): Promise<Offer[]> {
+/** Offers with USDC for sale; with `all`, also those holding only open orders or a bond. */
+export async function listOffers(all = false): Promise<Offer[]> {
   const c = await readClient();
   const n = Number((await c.offer_count()).result);
   const out = await Promise.all(
@@ -49,5 +54,5 @@ export async function listOffers(): Promise<Offer[]> {
       return { id, ...o } as Offer;
     }),
   );
-  return out.filter((o) => o.available > 0n);
+  return out.filter((o) => o.available > 0n || (all && (o.locked > 0n || o.bond > 0n)));
 }

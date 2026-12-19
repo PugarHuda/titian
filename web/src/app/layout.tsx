@@ -34,6 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/sell" className="dot">Sell or cash out</Link>
             <Link href="/wallets" className="dot">Use from a wallet</Link>
             <Link href="/disputes" className="dot">Disputes</Link>
+            <Link href="/receipts" className="dot">Receipts</Link>
             <Link href="/#buy" className="btn">Buy USDC</Link>
           </nav>
         </header>

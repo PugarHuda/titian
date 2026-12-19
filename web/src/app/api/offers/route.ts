@@ -1,12 +1,17 @@
+import { anchorKeypair } from "@/lib/anchor";
 import { RAILS } from "@/lib/config";
 import { json } from "@/lib/http";
 import { connection } from "next/server";
 import { listOffers, readClient } from "@/lib/ramp";
 
 
-export async function GET() {
+// ?seller=G… lists all of that seller's offers, including ones with only a bond or open
+// orders left, so they can be closed.
+export async function GET(req: Request) {
   await connection();
-  const [offers, c] = await Promise.all([listOffers(), readClient()]);
+  const seller = new URL(req.url).searchParams.get("seller");
+  const [all, c] = await Promise.all([listOffers(!!seller), readClient()]);
+  const offers = seller ? all.filter((o) => o.seller === seller) : all;
   const cfg = (await c.config()).result;
   const currencies = [...new Set(offers.map((o) => o.currency))];
   const fair = Object.fromEntries(
@@ -17,7 +22,10 @@ export async function GET() {
   );
   return json({
     feeBps: Number(cfg.fee_bps),
-    arbiter: cfg.arbiter,
+    bondBps: Number(cfg.bond_bps),
+    arbiters: cfg.arbiters,
+    arbiterK: Number(cfg.arbiter_k),
+    anchor: anchorKeypair().publicKey(),
     offers: offers.map((o) => ({
       id: o.id,
       seller: o.seller,
@@ -27,8 +35,16 @@ export async function GET() {
       provider: o.provider,
       rail: RAILS[o.provider]?.label ?? o.provider,
       available: Number(o.available) / 1e7,
+      locked: Number(o.locked) / 1e7,
+      bond: Number(o.bond) / 1e7,
+      min: Number(o.min_order) / 1e7,
+      max: Number(o.max_order) / 1e7,
+      gated: !!o.gate,
       fills: reps[o.seller]?.fills ?? 0,
       volume: Number(reps[o.seller]?.volume ?? 0) / 1e7,
+      // average minutes from reservation to release, and disputes the panel ruled against them
+      avgMin: reps[o.seller]?.fills ? Math.round(Number(reps[o.seller].secs) / reps[o.seller].fills / 60) : null,
+      lost: reps[o.seller]?.lost ?? 0,
     })),
   });
 }

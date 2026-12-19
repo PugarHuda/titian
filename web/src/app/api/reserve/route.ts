@@ -2,9 +2,10 @@
 // SEP-24 interactive token (carries the deposit id) or a plain SEP-10 token from the web app.
 // The buyer never pays fees; the anchor key relays.
 import { txRef, verifyJwt } from "@/lib/anchor";
-import { fail, json, toStroops } from "@/lib/http";
-import { cancel, contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
+import { ipOf, fail, json, limited, toStroops } from "@/lib/http";
+import { type OnwardArg, cancel, contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
 import { readClient } from "@/lib/ramp";
+import { sealPayee } from "@/lib/seal";
 
 export async function POST(req: Request) {
   const b = await req.json();
@@ -12,14 +13,28 @@ export async function POST(req: Request) {
   if (!t) return fail("sign in with your wallet first (your session may have expired)", 403);
   const recipient = t.sub;
   const ref = t.txid ? txRef(t.txid) : undefined;
+  // the gate: offers on this anchor need its co-signature, so these limits bind on-chain too
+  if (limited(`ip:${ipOf(req)}`, 12, 600) || limited(`acct:${recipient}`, 6, 600)) {
+    return fail("too many orders in a short time: wait a few minutes", 429);
+  }
+  // remittance: the USDC becomes a cash-out offer paying someone's bank, in the sender's name
+  let onward: OnwardArg | undefined;
+  if (b.onward) {
+    const payee = String(b.onward.payee ?? "").trim();
+    const currency = String(b.onward.currency ?? "");
+    if (!/^[A-Z]{3}$/.test(currency) || payee.length < 3 || payee.length > 120) return fail("enter the currency and the bank or Pix account to pay out to");
+    const { hash, box } = sealPayee(payee);
+    onward = { currency, provider: "demo", payee_hash: hash, payee_box: box };
+  }
 
   const amount = toStroops(b.amount);
   if (!amount || amount < 10_000_000n) return fail("the smallest order is 1 USDC");
   const limit = BigInt((await (await readClient()).buyer_limit({ recipient })).result);
   if (amount > limit) return fail(`this account can buy up to ${Number(limit) / 1e7} USDC right now: each completed purchase raises the limit`);
-  const tl = await hasUsdcTrustline(recipient);
-  if (tl === "no-account") return fail("that Stellar account does not exist yet: fund it first (testnet: friendbot)");
-  if (!tl) return fail("that account has no USDC trustline yet: add USDC in your wallet first");
+  // a remittance never lands in the wallet, so it needs no trustline
+  const tl = onward ? true : await hasUsdcTrustline(recipient);
+  if (tl === "no-account") return fail("that Stellar account does not exist yet: use \"Test wallet\" or fund it first");
+  if (!tl) return fail("that account has no USDC trustline yet: add USDC in your wallet first (Titian can pay the reserve for you)");
 
   // One open order per account. Expired ones are cleared; a live one is only resumed for the
   // same deposit session (or the same signed-in web buyer), never handed to anyone else.
@@ -36,7 +51,7 @@ export async function POST(req: Request) {
     }
   }
   try {
-    const { intentId, hash } = await reserve(recipient, Number(b.offerId), amount, ref);
+    const { intentId, hash } = await reserve(recipient, Number(b.offerId), amount, ref, onward);
     return json({ ...(await intentView(intentId)), hash });
   } catch (e) {
     return fail(contractError(e));
