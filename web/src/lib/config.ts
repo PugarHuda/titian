@@ -19,5 +19,6 @@ export const RAILS: Record<string, { label: string; decimals: number; hint: stri
   revolut: { label: "Revolut", decimals: 2, hint: "Proven with Reclaim zkTLS from your Revolut session" },
 };
 
-export const fmtUsdc = (v: bigint | number) => (Number(v) / 1e7).toLocaleString("en-US", { maximumFractionDigits: 2 });
+// SEP amounts: exact to the stroop, no grouping separators, trailing zeros dropped
+export const fmtUsdc = (v: bigint | number) => (Number(v) / 1e7).toFixed(7).replace(/\.?0+$/, "");
 export const fmtFiat = (minor: bigint | number, decimals = 2) => (Number(minor) / 10 ** decimals).toFixed(decimals);

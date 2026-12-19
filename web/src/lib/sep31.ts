@@ -79,7 +79,7 @@ export function offerFor(id: string, p: Payload): Promise<number | null> {
   return inFlight.get(id)!;
 }
 
-async function setEntry(h: Horizon.Server, acct: Horizon.AccountResponse, name: string, value: string) {
+async function setEntry(h: Horizon.Server, acct: Horizon.AccountResponse, name: string, value: string | null) {
   const kp = anchorKeypair();
   const tx = new TransactionBuilder(acct, { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
     .addOperation(Operation.manageData({ name, value }))
@@ -129,22 +129,33 @@ async function list(id: string, p: Payload): Promise<number | null> {
 const REFUND_AFTER = 2 * 86_400;
 
 /**
- * Returns an unbought payout to the sending anchor. close_offer can only succeed once, so it
- * is the guard against refunding twice; the payment carries the transaction's memo.
- * ponytail: if the payment fails after the close, the USDC sits with the anchor and is
- * reconciled by hand.
+ * Returns an unbought payout to the sending anchor, once. The refund is claimed first with a
+ * data entry written on the sequence number just loaded (as in list()), so of two racing
+ * calls only one gets past the claim; close_offer alone would not do, since closing a closed
+ * offer succeeds. ponytail: if the payment fails after the close, the claim stays and the
+ * USDC sits with the anchor, reconciled by hand.
  */
 async function refund(id: string, p: Payload, offerId: number) {
   const kp = anchorKeypair();
+  const h = new Horizon.Server(HORIZON_URL);
+  const claim = `s31r:${memoOf(id).toString("hex").slice(0, 40)}`;
+  const acct = await h.loadAccount(kp.publicKey());
+  if ((acct.data_attr as Record<string, string>)[claim]) return;
+  try {
+    await setEntry(h, acct, claim, "1");
+  } catch {
+    return; // another instance claimed it, or the sequence moved: try again on the next poll
+  }
   const c = await keyClient(kp.secret());
   try {
     await (await c.close_offer({ offer_id: BigInt(offerId) })).signAndSend();
   } catch {
-    return; // closed already, or an order arrived: nothing to refund now
+    // an order arrived since we looked: nothing to refund now, so give the claim back
+    await setEntry(h, await h.loadAccount(kp.publicKey()), claim, null);
+    return;
   }
   const o = (await (await readClient()).offer({ offer_id: BigInt(offerId) })).result;
   const back = (Number(p.amount) - Number(o.sold) / 1e7).toFixed(7);
-  const h = new Horizon.Server(HORIZON_URL);
   const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
     .addOperation(Operation.payment({ destination: p.sender, asset: USDC, amount: back }))
     .addMemo(Memo.hash(memoOf(id).toString("hex")))
