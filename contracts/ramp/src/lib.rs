@@ -1215,7 +1215,9 @@ impl Ramp {
                 }
             }
             match low {
-                Some((k, a, j)) if stake > j.stake => {
+                // 10% above the seat's stake, and the new stake is locked for JUROR_WARMUP
+                // (see leave_panel), so evicting jurors cannot be repeated for free
+                Some((k, a, j)) if stake >= j.stake + j.stake / 10 => {
                     pool.remove(k);
                     env.storage().persistent().remove(&Key::Juror(a.clone()));
                     token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &a, &j.stake);
@@ -1228,12 +1230,13 @@ impl Ramp {
         save(&env, &Key::Pool, &pool);
     }
 
-    /// Takes the stake back, once the juror sits on no open dispute.
+    /// Takes the stake back, once the juror sits on no open dispute and has been in the pool for
+    /// JUROR_WARMUP.
     pub fn leave_panel(env: Env, who: Address) {
         who.require_auth();
         let jk = Key::Juror(who.clone());
         let j: Juror = load(&env, &jk);
-        if j.cases > 0 {
+        if j.cases > 0 || env.ledger().timestamp() < j.since + JUROR_WARMUP {
             panic_with_error!(&env, Error::JurorBusy);
         }
         env.storage().persistent().remove(&jk);

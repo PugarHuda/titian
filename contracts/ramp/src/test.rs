@@ -774,10 +774,14 @@ fn staked_jurors_are_drawn_for_disputes() {
     assert_eq!(t.ramp.pool().len(), 30);
     assert!(t.ramp.pool().contains(&extra) && !t.ramp.pool().contains(&low));
     assert_eq!(t.usdc.balance(&low), before + floor);
-    // matching the lowest stake is not enough
+    // the evictor's stake is locked for the warmup, so evicting cannot be repeated for free
+    assert_eq!(t.ramp.try_leave_panel(&extra).unwrap_err().unwrap().get_code(), Error::JurorBusy as u32);
+    // a seat now costs 10% more than the lowest stake (10 USDC): 10.5 is not enough
     let late2 = Address::generate(&t.env);
-    sac.mint(&late2, &(10 * USDC_UNIT));
-    assert_eq!(t.ramp.try_join_panel(&late2, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::PoolFull as u32);
+    sac.mint(&late2, &(11 * USDC_UNIT));
+    assert_eq!(t.ramp.try_join_panel(&late2, &(10 * USDC_UNIT + USDC_UNIT / 2)).unwrap_err().unwrap().get_code(), Error::PoolFull as u32);
+    t.ramp.join_panel(&late2, &(11 * USDC_UNIT));
+    assert!(t.ramp.pool().contains(&late2));
 }
 
 #[test]
