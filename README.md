@@ -209,9 +209,15 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   key that the app server holds. That key signs claims in exactly the format Reclaim attestors use (via the Reclaim
   js-sdk's own `createSignDataForClaim`), so the contract runs the same verification path. The contract trusts this
   key **only** for the `demo` rail, so it can never sign for a real payment rail.
-- **Real rails (Wise, Revolut, …) are wired but not enabled.** The rails go through `/api/reclaim/start` and
-  `/api/reclaim/callback`. Enabling one needs a Reclaim app id/secret and a provider id. The operator registers the
-  rail on-chain with `set_provider`, giving Reclaim's attestor addresses and that provider's `providerHash`.
+- **Real rails (Wise, Revolut, …) are wired but not enabled.** `/api/reclaim/start` opens a Reclaim Builder
+  verification session, with the intent id as `contextMessage`. Builder posts the signed result to
+  `/api/reclaim/callback`, which reads the intent from each proof and submits the proof to `fulfill`. The deployment
+  has a Builder org key and a registered callback. Two things are still missing:
+  - A provider for each rail. Reclaim's public Revolut and Wise providers prove a balance or an amount, but not the
+    recipient, payment time and payment id the contract checks. A rail needs its own provider recorded from a real
+    account.
+  - On-chain registration of the rail with `set_provider`, giving Reclaim's attestor addresses (from Builder's JWKS)
+    and that provider's `providerHash`.
 - **"zkTLS" means an attestor's signature here, not an on-chain SNARK.** The TLS session is proven to the Reclaim
   attestor network. On-chain, the contract verifies that attestor's ECDSA signature and the claim contents.
 - **The juror pool on testnet is five keys held by the team** (seeded so disputes can be demoed). Anyone can join it
@@ -279,6 +285,6 @@ The server needs these environment variables:
 - `DEMO_ATTESTOR_KEY` and `DEMO_PROVIDER_HASH`: for the demo rail.
 - `NEXT_PUBLIC_CONTRACT_ID`.
 - `HOME_DOMAIN`: in production.
-- Optional: `RECLAIM_APP_ID`, `RECLAIM_APP_SECRET`, `RECLAIM_PROVIDER_<RAIL>`.
+- Optional: `RECLAIM_ORG_TOKEN` (a Reclaim Builder org key, `rorg_…`) and `RECLAIM_PROVIDER_<RAIL>` (a Builder provider id).
 
 Built for the Build Your Bridge hackathon (December 2026).
