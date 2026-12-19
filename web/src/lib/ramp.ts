@@ -5,6 +5,16 @@ import { CONTRACT_ID, PASSPHRASE, RPC_URL } from "./config.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Ramp = contract.Client & Record<string, (args?: any, opts?: any) => Promise<contract.AssembledTransaction<any>>>;
 
+// The SDK's signAndSend resolves even when the transaction FAILED on-chain; only reading
+// `.result` throws. Callers that only read the hash would report success, so every client
+// below checks the status here, in the one place they all go through.
+const signAndSend = contract.AssembledTransaction.prototype.signAndSend;
+contract.AssembledTransaction.prototype.signAndSend = async function (this: contract.AssembledTransaction<unknown>, ...a: Parameters<typeof signAndSend>) {
+  const sent = await signAndSend.apply(this, a);
+  if (sent.getTransactionResponse?.status === "FAILED") throw new Error("the transaction failed on-chain: please try again");
+  return sent;
+};
+
 /** Read-only client (simulation only). */
 export const readClient = () =>
   contract.Client.from({ contractId: CONTRACT_ID, rpcUrl: RPC_URL, networkPassphrase: PASSPHRASE }) as Promise<Ramp>;

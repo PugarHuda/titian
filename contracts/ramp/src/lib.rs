@@ -582,6 +582,12 @@ fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
     for a in pool.iter() {
         let j: Juror = load(env, &Key::Juror(a.clone()));
         if !is_party(&a) && now >= j.since + JUROR_WARMUP {
+            // The PRNG seed differs between simulation and execution, so the jurors drawn do
+            // too. Writing every eligible entry keeps the write footprint the same either way;
+            // otherwise the real draw can write an entry the simulation only read, and fail.
+            // ponytail: one write per eligible juror; with a large pool, move `cases` out of
+            // Juror into the panel record.
+            save(env, &Key::Juror(a.clone()), &j);
             eligible.push_back(a);
             weights.push_back(j.stake.max(1) as u64);
         }
