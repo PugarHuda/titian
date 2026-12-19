@@ -1,6 +1,6 @@
 {
   "generators": {
-    "address": 9,
+    "address": 10,
     "nonce": 0,
     "mux_id": 0
   },
@@ -223,6 +223,42 @@
     [],
     [],
     [],
+    [],
+    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "register_escrow",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "symbol": "wise"
+                },
+                {
+                  "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
+                },
+                {
+                  "symbol": "EUR"
+                },
+                {
+                  "i128": "50000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
     [],
     [
       [
@@ -466,7 +502,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "8370022561469687789"
+                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -486,7 +522,7 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "6277191135259896685"
+                  "nonce": "5806905060045992000"
                 }
               },
               "durability": "temporary",
@@ -735,6 +771,160 @@
                     },
                     "val": {
                       "bytes": "7521d1cadbcfa91eec65aa16715b94ffc1c9654ba57ea2ef1a2127bca1127a83"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "spec"
+                    },
+                    "val": {
+                      "map": [
+                        {
+                          "key": {
+                            "symbol": "amount_key"
+                          },
+                          "val": {
+                            "bytes": "746172676574416d6f756e74"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "attestors"
+                          },
+                          "val": {
+                            "vec": [
+                              {
+                                "bytes": "4a62316623ad457f02cdc5d997ded67a383ec569"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "currency_key"
+                          },
+                          "val": {
+                            "bytes": "74617267657443757272656e6379"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "fiat_decimals"
+                          },
+                          "val": {
+                            "u32": 2
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "payment_id_key"
+                          },
+                          "val": {
+                            "bytes": "7061796d656e744964"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "provider_hash"
+                          },
+                          "val": {
+                            "bytes": "3078616263313233"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "recipient_key"
+                          },
+                          "val": {
+                            "bytes": "746172676574526563697069656e744964"
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "threshold"
+                          },
+                          "val": {
+                            "u32": 1
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "time_key"
+                          },
+                          "val": {
+                            "bytes": "74696d657374616d70"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 1036800
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Escrow"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "created"
+                    },
+                    "val": {
+                      "u64": "1800000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "currency"
+                    },
+                    "val": {
+                      "symbol": "EUR"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "fiat_due"
+                    },
+                    "val": {
+                      "i128": "50000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "paid"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "payee_hash"
+                    },
+                    "val": {
+                      "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
                     }
                   },
                   {
@@ -1586,6 +1776,26 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "4270020994084947596"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "8370022561469687789"
                 }
               },
               "durability": "temporary",

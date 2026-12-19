@@ -1375,10 +1375,15 @@ impl Ramp {
         if t.paid.is_some() {
             panic_with_error!(&env, Error::EscrowPaid);
         }
-        let id = escrow.to_string();
-        let mut idb = [0u8; 56];
-        id.copy_into_slice(&mut idb[..id.len() as usize]);
-        let pid = check_payment(&env, &p, &t.spec, &idb[..id.len() as usize], &t.payee_hash, &t.currency, t.fiat_due, t.created);
+        // the claim names "<escrow>:<seller>": terms someone else registers for the same escrow
+        // cannot consume (and burn the nullifier of) the buyer's proof for the real seller's terms
+        let (e, s) = (escrow.to_string(), seller.to_string());
+        let (el, sl) = (e.len() as usize, s.len() as usize);
+        let mut idb = [0u8; 113];
+        e.copy_into_slice(&mut idb[..el]);
+        idb[el] = b':';
+        s.copy_into_slice(&mut idb[el + 1..el + 1 + sl]);
+        let pid = check_payment(&env, &p, &t.spec, &idb[..el + 1 + sl], &t.payee_hash, &t.currency, t.fiat_due, t.created);
         t.paid = Some(pid.clone());
         save(&env, &k, &t);
         EscrowProven { escrow, seller, payment_id: pid }.publish(&env);

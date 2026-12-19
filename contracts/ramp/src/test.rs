@@ -909,7 +909,7 @@ fn strkey(a: &Address) -> std::string::String {
 fn proves_payments_for_trustless_work_escrows() {
     let t = setup();
     let escrow = Address::generate(&t.env);
-    let id = strkey(&escrow);
+    let id = format!("{}:{}", strkey(&escrow), strkey(&t.seller));
     t.ramp.register_escrow(&t.seller, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &symbol_short!("EUR"), &50_000);
     let e = t.ramp.try_register_escrow(&t.seller, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "x"), &symbol_short!("EUR"), &1).unwrap_err().unwrap().get_code();
     assert_eq!(e, Error::EscrowExists as u32);
@@ -920,6 +920,8 @@ fn proves_payments_for_trustless_work_escrows() {
     let ctx = |msg: &str, amount: &str, pid: &str| context(0, amount, "seller-wise-42", "EUR", pid, now * 1000).replace(r#""contextMessage":"0""#, &format!(r#""contextMessage":"{msg}""#));
     let err = |c: &str| t.ramp.try_prove_escrow(&t.seller, &escrow, &sign(&t.env, &t.sk, c, now as u32)).unwrap_err().unwrap().get_code();
     assert_eq!(err(&ctx(&id, "499.99", "9")), Error::AmountTooLow as u32);
+    // the bare escrow id, without the seller, does not match
+    assert_eq!(err(&ctx(&strkey(&escrow), "500.00", "9")), Error::WrongIntent as u32);
     // a proof made for a Titian order, or another escrow, cannot release this one
     assert_eq!(err(&ctx("0", "500.00", "9")), Error::WrongIntent as u32);
     assert_eq!(err(&ctx(&strkey(&Address::generate(&t.env)), "500.00", "9")), Error::WrongIntent as u32);
@@ -927,6 +929,11 @@ fn proves_payments_for_trustless_work_escrows() {
     assert_eq!(t.ramp.escrow(&t.seller, &escrow).unwrap().paid, Some(Bytes::from_slice(&t.env, b"9")));
     assert_eq!(err(&ctx(&id, "500.00", "10")), Error::EscrowPaid as u32);
     assert_eq!(t.ramp.escrow(&stranger, &escrow).unwrap().paid, None);
+    // the stranger's look-alike terms cannot take the buyer's proof for the real seller
+    let twin = Address::generate(&t.env);
+    t.ramp.register_escrow(&twin, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &symbol_short!("EUR"), &50_000);
+    let c = ctx(&id, "500.00", "11");
+    assert_eq!(t.ramp.try_prove_escrow(&twin, &escrow, &sign(&t.env, &t.sk, &c, now as u32)).unwrap_err().unwrap().get_code(), Error::WrongIntent as u32);
     // the transfer is spent for Titian orders too
     let o = offer(&t);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);

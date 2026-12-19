@@ -11,7 +11,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 - Demo video (3:45): https://youtu.be/CaUh_netMB0
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CBPH6HLAXS3N4VLHSYMRIIRQCCQVQTUZWOXOPYKY4S7ELRJJONVFBQSX`](https://stellar.expert/explorer/testnet/contract/CBPH6HLAXS3N4VLHSYMRIIRQCCQVQTUZWOXOPYKY4S7ELRJJONVFBQSX)
+- Escrow contract: [`CCMWRMYDZAMDEZMYLXJYZCIGBGJWVQO5YT2K53EFVD5RYUEERUHVVQNF`](https://stellar.expert/explorer/testnet/contract/CCMWRMYDZAMDEZMYLXJYZCIGBGJWVQO5YT2K53EFVD5RYUEERUHVVQNF)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -133,7 +133,8 @@ and Titian becomes the escrow's judge:
 1. The seller deploys and funds the escrow through the Trustless Work API, then calls `register_escrow` on the
    Titian contract with the payment terms: rail, keccak(payee), currency and fiat due. The terms are keyed by the
    seller, so nobody can register an escrow before its seller does.
-2. The buyer pays by bank transfer and makes the claim with the **escrow's contract id as `contextMessage`**.
+2. The buyer pays by bank transfer and makes the claim with **`<escrow id>:<seller>` as `contextMessage`**, so a
+   look-alike registration of the same escrow under another key cannot consume the proof and burn its nullifier.
 3. `prove_escrow` runs the same checks `fulfill` runs for an order (attestor signatures, provider, payee, currency,
    amount, payment time) and spends the same nullifier. One bank transfer can settle an order or an escrow, never
    both. It records the payment id and emits `EscrowProven`.
@@ -148,8 +149,8 @@ Safeguards around the escrow:
   the server refuses to prove it. A seller cannot advertise 100 EUR and register 200.
 - **Unpaid after 24 hours.** With no proven transfer, anyone can freeze the escrow (`dispute-escrow`, signed by the
   anchor as approver), and the arbiter returns it to the seller: `node web/scripts/tw-resolve.ts <escrow> seller`.
-- **Real rails.** `/api/reclaim/start {escrow, seller}` opens a Reclaim session with the escrow id as
-  `contextMessage`; the callback sees a contract id instead of an order number and runs the same settlement.
+- **Real rails.** `/api/reclaim/start {escrow, seller}` opens a Reclaim session with `<escrow>:<seller>` as
+  `contextMessage`; the callback sees an escrow id instead of an order number and runs the same settlement.
 
 Two ways in. On the buy card after signing in, "Large order? Lock it in a Trustless Work escrow" opens one from the
 demo seller (testnet, up to 10 USDC, demo bank). On `/sell`, "Large order for one buyer" has **your own wallet** sign

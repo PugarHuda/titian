@@ -20,6 +20,9 @@ export const arbiterOf = async (): Promise<string> => (await (await readClient()
  * payee, amount and currency, and the escrow funded. A seller who writes one amount into the
  * escrow and registers another would make an honest payment fail its proof.
  */
+/** What a claim for this escrow names: the escrow and the seller whose terms it pays. */
+export const escrowContext = (escrow: string, seller: string) => `${escrow}:${seller}`;
+
 export const demoSellerKey = () => process.env.SELLER_EUR_SECRET ? Keypair.fromSecret(process.env.SELLER_EUR_SECRET).publicKey() : "";
 
 export function consistency(st: TwState, t: Terms | null, arbiter: string) {
@@ -76,7 +79,7 @@ export async function settleEscrow(escrow: string, o: { receiver?: string; proof
       // the contract checks keccak(payee) against the registered terms, so a wrong payee fails there
       const d = parseTerms(st.description);
       if (!d) throw new Error("could not read the payee from the escrow");
-      p = await signDemoClaim({ intentId: 0, contextMessage: escrow, amount: fmtFiat(terms.fiat_due), currency: terms.currency, recipient: d.payee });
+      p = await signDemoClaim({ intentId: 0, contextMessage: escrowContext(escrow, seller), amount: fmtFiat(terms.fiat_due), currency: terms.currency, recipient: d.payee });
     }
     const tx = await (await keyClient(process.env.ANCHOR_SECRET!)).prove_escrow({ seller, escrow, p });
     proveTx = (await tx.signAndSend()).sendTransactionResponse?.hash;
