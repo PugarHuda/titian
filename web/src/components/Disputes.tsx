@@ -25,7 +25,8 @@ export function Disputes() {
     const ds = await Promise.all(orders.map((x) => fetch(`/api/evidence?intent=${x.intentId}`).then((r) => r.json())));
     setDetails(Object.fromEntries(orders.map((x, k) => [x.intentId, ds[k]])));
   };
-  useEffect(() => { load(); }, []);
+  // RPC nodes can lag a ledger behind a fresh note or vote: refresh while the page is open
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
 
   async function connect() {
     try {
