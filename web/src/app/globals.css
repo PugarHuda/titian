@@ -345,3 +345,18 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 .attacks .rejected { font-size: 0.8rem; color: #ff8a5c; }
 .attacks .rejected::before { content: "✕ "; font-weight: 700; }
 @media (max-width: 520px) { .attacks li { grid-template-columns: 1fr; } }
+.escrow .row { display: flex; gap: 8px; margin-top: 8px; }
+.escrow .row input { width: 5rem; }
+.escrow-log { margin: 8px 0 0; padding-left: 1.2rem; display: grid; gap: 6px; font-size: 0.85rem; }
+.escrow-log code { word-break: break-all; }
+.escrow-view .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; font-size: 0.9rem; }
+.escrow-view .kv dt { opacity: 0.65; }
+.escrow-view .kv dd { margin: 0; word-break: break-all; }
+.escrow-view .ok { margin-top: 12px; font-size: 0.85rem; }
+.badge { margin-left: 8px; padding: 1px 6px; border-radius: 999px; font-size: 0.65rem; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid #6fcf97; color: #6fcf97; vertical-align: middle; }
+.checks ul { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; font-size: 0.85rem; }
+.checks li.yes::before { content: "✓ "; color: #6fcf97; font-weight: 700; }
+.checks li.no::before { content: "✕ "; color: #ff8a5c; font-weight: 700; }
+.checks.bad { border: 1px solid #ff8a5c; border-radius: 8px; padding: 8px 12px; }
+.receipt-hash { display: block; margin: 6px 0; font-size: 0.75rem; } .receipt-hash input { font-size: 0.75rem; }
+.badge.gold { border-color: #e8c468; color: #e8c468; }

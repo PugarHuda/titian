@@ -897,3 +897,38 @@ fn escrow_always_backs_every_offer() {
     // the run must have exercised the paths, not just failed calls
     assert!(t.ramp.intent_count() > 50 && t.ramp.offer_count() > 10);
 }
+
+fn strkey(a: &Address) -> std::string::String {
+    let s = a.to_string();
+    let mut b = [0u8; 56];
+    s.copy_into_slice(&mut b[..s.len() as usize]);
+    std::str::from_utf8(&b[..s.len() as usize]).unwrap().into()
+}
+
+#[test]
+fn proves_payments_for_trustless_work_escrows() {
+    let t = setup();
+    let escrow = Address::generate(&t.env);
+    let id = strkey(&escrow);
+    t.ramp.register_escrow(&t.seller, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &symbol_short!("EUR"), &50_000);
+    let e = t.ramp.try_register_escrow(&t.seller, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "x"), &symbol_short!("EUR"), &1).unwrap_err().unwrap().get_code();
+    assert_eq!(e, Error::EscrowExists as u32);
+    // terms someone else registers for the same escrow sit under their own name, apart
+    let stranger = Address::generate(&t.env);
+    t.ramp.register_escrow(&stranger, &escrow, &symbol_short!("wise"), &payee_hash(&t.env, "x"), &symbol_short!("EUR"), &1);
+    let now = t.env.ledger().timestamp();
+    let ctx = |msg: &str, amount: &str, pid: &str| context(0, amount, "seller-wise-42", "EUR", pid, now * 1000).replace(r#""contextMessage":"0""#, &format!(r#""contextMessage":"{msg}""#));
+    let err = |c: &str| t.ramp.try_prove_escrow(&t.seller, &escrow, &sign(&t.env, &t.sk, c, now as u32)).unwrap_err().unwrap().get_code();
+    assert_eq!(err(&ctx(&id, "499.99", "9")), Error::AmountTooLow as u32);
+    // a proof made for a Titian order, or another escrow, cannot release this one
+    assert_eq!(err(&ctx("0", "500.00", "9")), Error::WrongIntent as u32);
+    assert_eq!(err(&ctx(&strkey(&Address::generate(&t.env)), "500.00", "9")), Error::WrongIntent as u32);
+    t.ramp.prove_escrow(&t.seller, &escrow, &sign(&t.env, &t.sk, &ctx(&id, "500.00", "9"), now as u32));
+    assert_eq!(t.ramp.escrow(&t.seller, &escrow).unwrap().paid, Some(Bytes::from_slice(&t.env, b"9")));
+    assert_eq!(err(&ctx(&id, "500.00", "10")), Error::EscrowPaid as u32);
+    assert_eq!(t.ramp.escrow(&stranger, &escrow).unwrap().paid, None);
+    // the transfer is spent for Titian orders too
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    assert_eq!(fulfill_err(&t, i, &context(i, "9.30", "seller-wise-42", "EUR", "9", now * 1000)), Error::PaymentAlreadyUsed as u32);
+}

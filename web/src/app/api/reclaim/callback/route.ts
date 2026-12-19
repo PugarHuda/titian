@@ -2,8 +2,10 @@
 // callback delivery ({ event, data: signed JWS }) or a bare legacy proof (from the browser).
 // No trust in this server or in the JWS is needed: the contract re-verifies the attestor
 // signatures and every field, including that contextMessage equals the intent id.
+import { StrKey } from "@stellar/stellar-sdk";
 import { toProofArg } from "@/lib/demoAttest";
-import { fail, json } from "@/lib/http";
+import { settleEscrow } from "@/lib/escrow";
+import { fail, ipOf, json, limited } from "@/lib/http";
 import { contractError, fulfill } from "@/lib/relay";
 
 type ReclaimProof = { claimData: { provider: string; parameters: string; context: string; owner: string; timestampS: number; epoch: number }; signatures: string[] };
@@ -22,9 +24,11 @@ function proofsOf(body: unknown): ReclaimProof[] {
   return (payload.results ?? []).flatMap((p) => (p.requests ?? []).flatMap((r) => (r.proof ? [r.proof] : [])));
 }
 
-const intentOf = (p: ReclaimProof) => Number(JSON.parse(p.claimData.context).contextMessage);
+const contextOf = (p: ReclaimProof) => String(JSON.parse(p.claimData.context).contextMessage);
 
 export async function POST(req: Request) {
+  // proofs are re-verified on-chain, so this only bounds the work (and fees) one sender can cause
+  if (await limited(`rcb:${ipOf(req)}`, 60, 3600)) return fail("too many deliveries: try again later", 429);
   const raw = await req.text();
   let proofs: ReclaimProof[];
   try {
@@ -38,7 +42,9 @@ export async function POST(req: Request) {
   for (const p of proofs) {
     if (!p?.claimData || !p.signatures?.length) return fail("body is not a Reclaim proof");
     try {
-      settled.push(await fulfill(intentOf(p), toProofArg(p.claimData, p.signatures)));
+      const ctx = contextOf(p), arg = toProofArg(p.claimData, p.signatures);
+      // a contract id names a Trustless Work escrow; a number names an order
+      settled.push(StrKey.isValidContract(ctx) ? await settleEscrow(ctx, { proof: arg }) : await fulfill(Number(ctx), arg));
     } catch (e) {
       return fail(contractError(e));
     }

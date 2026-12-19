@@ -29,3 +29,13 @@ export async function signWith(address: string, xdr: string) {
   const r = await (await load()).signTransaction(xdr, { networkPassphrase: PASSPHRASE, address });
   return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress ?? address };
 }
+
+/** SEP-10 sign-in against this anchor; returns the session token. */
+export async function signIn(account: string, sign: (xdr: string) => Promise<string>): Promise<string> {
+  const ch = await fetch(`/auth?account=${account}`).then((r) => r.json());
+  if (!ch.transaction) throw new Error(ch.error ?? "could not get a sign-in challenge");
+  const r = await fetch("/auth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ transaction: await sign(ch.transaction) }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error ?? "sign-in failed");
+  return j.token;
+}

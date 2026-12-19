@@ -1,0 +1,94 @@
+// Trustless Work (escrow-as-a-service) over its REST API: every call returns an unsigned XDR,
+// which the role's key signs (a server key, or the seller's wallet) and the API submits.
+import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { PASSPHRASE, USDC_ISSUER } from "./config.ts";
+
+export const TW_API = "https://dev.api.trustlesswork.com";
+export const TW_VIEWER = "https://viewer.trustlesswork.com";
+
+async function call(path: string, body: unknown) {
+  const r = await fetch(TW_API + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": process.env.TW_API_KEY! },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Trustless Work ${path}: ${j.message ?? r.status}`);
+  return j;
+}
+
+/** Unsigned XDR for one Trustless Work action. */
+export const build = async (path: string, body: unknown): Promise<string> => (await call(path, body)).unsignedTransaction;
+
+/** Submits a signed XDR; for a deploy the reply carries the new escrow's contract id. */
+export async function submit(signedXdr: string) {
+  const sent = await call("/helper/send-transaction", { signedXdr });
+  if (sent.status && sent.status !== "SUCCESS") throw new Error(`Trustless Work: ${sent.message ?? sent.status}`);
+  const hash = Buffer.from(TransactionBuilder.fromXDR(signedXdr, PASSPHRASE).hash()).toString("hex");
+  return { ...sent, hash, contractId: (sent.contractId ?? sent.escrow?.contractId) as string | undefined };
+}
+
+async function run(path: string, body: unknown, kp: Keypair) {
+  const tx = TransactionBuilder.fromXDR(await build(path, body), PASSPHRASE);
+  tx.sign(kp);
+  return submit(tx.toXDR());
+}
+
+/** The bank-transfer terms, written into the escrow so the buyer reads them from Trustless Work. */
+export const termsText = (fiat: string, currency: string, payee: string) => `Pay ${fiat} ${currency} to ${payee} by bank transfer, then prove it on Titian`;
+export function parseTerms(t: string) {
+  const m = /^Pay ([\d.]+) ([A-Z]{3}) to (.+) by bank transfer/.exec(t ?? "");
+  return m ? { fiat: m[1], currency: m[2], payee: m[3] } : null;
+}
+export const payeeFromTerms = (t: string) => parseTerms(t)?.payee ?? null;
+
+/**
+ * A single-release USDC escrow for one large order. The seller deploys and funds it; the
+ * anchor holds approver, service-provider and release-signer roles and acts only after the
+ * Titian contract has verified the buyer's bank-transfer proof; the arbiter resolves disputes.
+ */
+export const deployPayload = (o: { seller: string; anchor: string; arbiter: string; buyer: string; usdc: number; title: string; terms: string }) => ({
+  signer: o.seller,
+  engagementId: `titian-${Date.now()}`,
+  title: o.title,
+  description: o.terms,
+  roles: { approver: o.anchor, serviceProvider: o.anchor, platformAddress: o.anchor, releaseSigner: o.anchor, disputeResolver: o.arbiter, receiver: o.buyer },
+  amount: o.usdc,
+  platformFee: 0.25,
+  milestones: [{ description: o.terms }],
+  trustline: { symbol: "USDC", address: USDC_ISSUER },
+});
+
+export const fundPayload = (contractId: string, seller: string, usdc: number) => ({ contractId, signer: seller, amount: usdc });
+
+/** Server-signed deploy and fund (the testnet demo seller). */
+export async function openEscrow(o: Parameters<typeof deployPayload>[0] & { sellerKey: Keypair }) {
+  const deployed = await run("/deployer/single-release", deployPayload(o), o.sellerKey);
+  if (!deployed.contractId) throw new Error("Trustless Work did not return the escrow contract id");
+  const funded = await run("/escrow/single-release/fund-escrow", fundPayload(deployed.contractId, o.seller, o.usdc), o.sellerKey);
+  return { contractId: deployed.contractId, deployTx: deployed.hash, fundTx: funded.hash };
+}
+
+/** Marks the milestone done with the proof's tx as evidence, approves it and releases the USDC. */
+export async function releaseEscrow(contractId: string, anchor: Keypair, evidence: string) {
+  const a = anchor.publicKey();
+  const done = await run("/escrow/single-release/change-milestone-status", { contractId, milestoneIndex: "0", newEvidence: evidence, newStatus: "Completed", serviceProvider: a }, anchor);
+  const ok = await run("/escrow/single-release/approve-milestone", { contractId, milestoneIndex: "0", approver: a }, anchor);
+  const rel = await run("/escrow/single-release/release-funds", { contractId, releaseSigner: a }, anchor);
+  return { statusTx: done.hash, approveTx: ok.hash, releaseTx: rel.hash };
+}
+
+export async function escrowState(contractId: string) {
+  const r = await fetch(`${TW_API}/helper/get-escrow-by-contract-ids?contractIds[]=${contractId}&validateOnChain=true`, {
+    headers: { "x-api-key": process.env.TW_API_KEY! },
+  });
+  return (await r.json().catch(() => null))?.[0] ?? null;
+}
+
+/** Freezes the escrow for the dispute resolver (the anchor holds the approver role). */
+export const disputeEscrow = (contractId: string, anchor: Keypair) =>
+  run("/escrow/single-release/dispute-escrow", { contractId, signer: anchor.publicKey() }, anchor);
+
+/** The dispute resolver sends what the escrow holds to one side. */
+export const resolveEscrow = (contractId: string, resolver: Keypair, to: string, amount: number) =>
+  run("/escrow/single-release/resolve-dispute", { contractId, disputeResolver: resolver.publicKey(), distributions: [{ address: to, amount }] }, resolver);

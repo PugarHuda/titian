@@ -2,21 +2,38 @@
 // carries the intent id as contextMessage, which the contract checks, so the resulting proof
 // only settles this intent. Results arrive at /api/reclaim/callback through the org's
 // callback subscription (registered once in Reclaim Builder).
-import { fail, json, originOf } from "@/lib/http";
+import { StrKey } from "@stellar/stellar-sdk";
+import { fail, ipOf, isAccount, json, limited, originOf } from "@/lib/http";
+import { railOf } from "@/lib/escrow";
+import { readClient } from "@/lib/ramp";
 import { intentView } from "@/lib/relay";
 
 const BUILDER = "https://build.reclaimprotocol.org";
 
 export async function POST(req: Request) {
-  const { intentId } = await req.json();
-  const i = await intentView(Number(intentId));
-  const providerId = process.env[`RECLAIM_PROVIDER_${i.provider.toUpperCase()}`];
+  const { intentId, escrow, seller } = await req.json();
+  // an order (contextMessage = intent id) or a Trustless Work escrow (contextMessage = escrow id)
+  let rail: string | null, context: string;
+  if (await limited(`rcs:${ipOf(req)}`, 20, 3600)) return fail("too many verification sessions from here: try again later", 429);
+  if (escrow) {
+    if (!StrKey.isValidContract(String(escrow)) || !isAccount(seller)) return fail("pass escrow and seller");
+    const terms = (await (await readClient()).escrow({ seller, escrow })).result;
+    if (!terms) return fail("this escrow has no terms registered on Titian");
+    rail = await railOf(terms);
+    context = String(escrow);
+  } else {
+    const i = await intentView(Number(intentId));
+    rail = i.provider;
+    context = String(i.intentId);
+  }
+  if (!rail) return fail("unknown payment rail");
+  const providerId = process.env[`RECLAIM_PROVIDER_${rail.toUpperCase()}`];
   const token = process.env.RECLAIM_ORG_TOKEN;
-  if (!token || !providerId) return fail(`Reclaim is not configured for the ${i.provider} rail on this deployment`, 501);
+  if (!token || !providerId) return fail(`Reclaim is not configured for the ${rail} rail on this deployment`, 501);
   const r = await fetch(`${BUILDER}/verifications/sessions`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ providers: [{ providerId }], context: { contextAddress: "0x0", contextMessage: String(i.intentId) } }),
+    body: JSON.stringify({ providers: [{ providerId }], context: { contextAddress: "0x0", contextMessage: context } }),
   });
   const s = await r.json();
   if (!r.ok) return fail(`Reclaim: ${s.title ?? s.detail ?? r.status}`, 502);

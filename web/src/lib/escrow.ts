@@ -1,0 +1,88 @@
+// Settling a Trustless Work escrow from a bank-transfer proof: shared by /api/escrow (demo
+// rail, buyer signed in) and the Reclaim callback (real rails).
+import { Keypair } from "@stellar/stellar-sdk";
+import { anchorKeypair } from "./anchor.ts";
+import { RAILS, USDC_ISSUER, fmtFiat } from "./config.ts";
+import { signDemoClaim, type ProofArg } from "./demoAttest.ts";
+import { keyClient, readClient } from "./ramp.ts";
+import { payeeHash } from "./seal.ts";
+import { escrowState, parseTerms, releaseEscrow } from "./tw.ts";
+
+type Terms = { payee_hash: Buffer; currency: string; fiat_due: bigint; spec: { provider_hash: Buffer } };
+type Roles = { approver?: string; serviceProvider?: string; platformAddress?: string; releaseSigner?: string; disputeResolver?: string; receiver?: string };
+type TwState = { description?: string; amount?: number; balance?: number; platformFee?: number; roles?: Roles; trustline?: { address?: string }; milestones?: unknown[] };
+
+/** The Titian arbiter (first of the panel), the escrow's dispute resolver. */
+export const arbiterOf = async (): Promise<string> => (await (await readClient()).config()).result.arbiters[0];
+
+/**
+ * What the buyer reads on Trustless Work must be what the Titian contract will check: the same
+ * payee, amount and currency, and the escrow funded. A seller who writes one amount into the
+ * escrow and registers another would make an honest payment fail its proof.
+ */
+export const demoSellerKey = () => process.env.SELLER_EUR_SECRET ? Keypair.fromSecret(process.env.SELLER_EUR_SECRET).publicKey() : "";
+
+export function consistency(st: TwState, t: Terms | null, arbiter: string) {
+  const d = parseTerms(st.description ?? "");
+  const a = anchorKeypair().publicKey(), r = st.roles ?? {};
+  return {
+    // a seller deploying through Trustless Work directly could set their own fee taker, a fake
+    // asset, a friendly dispute resolver or extra milestones: only Titian's standard escrow passes
+    asset: st.trustline?.address === USDC_ISSUER,
+    roles: r.approver === a && r.serviceProvider === a && r.platformAddress === a && r.releaseSigner === a && r.disputeResolver === arbiter
+      && Number(st.platformFee) <= 0.25 && st.milestones?.length === 1,
+    registered: !!t,
+    payee: !!(t && d && payeeHash(d.payee).equals(Buffer.from(t.payee_hash))),
+    amount: !!(t && d && d.fiat === fmtFiat(t.fiat_due) && d.currency === t.currency),
+    funded: Number(st.balance ?? 0) >= Number(st.amount ?? Infinity),
+  };
+}
+export const allOk = (c: ReturnType<typeof consistency>) => Object.values(c).every(Boolean);
+
+/** The rail whose registered spec the escrow's terms pinned. */
+export async function railOf(t: Terms): Promise<string | null> {
+  const c = await readClient();
+  for (const r of Object.keys(RAILS)) {
+    const spec = await c.provider({ name: r }).then((x) => x.result, () => null);
+    if (spec && Buffer.from(spec.provider_hash).equals(Buffer.from(t.spec.provider_hash))) return r;
+  }
+  return null;
+}
+
+/**
+ * Checks the escrow is one the anchor judges, has the Titian contract verify the transfer
+ * (`prove_escrow`), then marks, approves and releases it on Trustless Work. Without `proof`,
+ * only the demo rail can be proven (the demo attestor signs).
+ */
+export async function settleEscrow(escrow: string, o: { receiver?: string; proof?: ProofArg }) {
+  const anchor = anchorKeypair();
+  const st = await escrowState(escrow);
+  if (!st || st.roles?.releaseSigner !== anchor.publicKey() || (o.receiver && st.roles?.receiver !== o.receiver)) {
+    throw new Error("not an escrow Titian can release for you");
+  }
+  if (st.flags?.released) throw new Error("this escrow is already released");
+
+  const seller: string = st.signer;
+  const terms = (await (await readClient()).escrow({ seller, escrow })).result as (Terms & { paid?: Buffer }) | null;
+  if (!terms) throw new Error("the seller has not registered this escrow's terms on Titian yet");
+  if (!allOk(consistency(st, terms, await arbiterOf()))) throw new Error("the escrow's terms on Trustless Work and on Titian do not match, or it is not funded: do not pay it");
+  let proveTx: string | undefined;
+  if (!terms.paid) {
+    let p = o.proof;
+    if (!p) {
+      if (Buffer.from(terms.spec.provider_hash).toString() !== process.env.DEMO_PROVIDER_HASH) throw new Error("this escrow is on a real payment rail: prove the transfer with Reclaim");
+      // the anchor signs demo claims, and pays for them, only for the testnet demo seller
+      if (seller !== demoSellerKey()) throw new Error("the demo bank only proves escrows of the demo seller");
+      // the contract checks keccak(payee) against the registered terms, so a wrong payee fails there
+      const d = parseTerms(st.description);
+      if (!d) throw new Error("could not read the payee from the escrow");
+      p = await signDemoClaim({ intentId: 0, contextMessage: escrow, amount: fmtFiat(terms.fiat_due), currency: terms.currency, recipient: d.payee });
+    }
+    const tx = await (await keyClient(process.env.ANCHOR_SECRET!)).prove_escrow({ seller, escrow, p });
+    proveTx = (await tx.signAndSend()).sendTransactionResponse?.hash;
+  }
+  // frozen (unpaid for 24h): the proof is on record now, and the arbiter sends the escrow to the buyer
+  if (st.flags?.disputed) return { escrow, proveTx, frozen: true };
+  const rel = await releaseEscrow(escrow, anchor, `Titian verified the bank transfer on-chain${proveTx ? `: tx ${proveTx}` : ""}`);
+  return { escrow, proveTx, ...rel };
+}

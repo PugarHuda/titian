@@ -70,6 +70,8 @@ pub enum Error {
     StakeTooLow = 33,
     JurorBusy = 34,
     PoolFull = 35,
+    EscrowExists = 36,
+    EscrowPaid = 37,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -352,6 +354,8 @@ enum Key {
     /// The cash-out offer a remittance intent became.
     Onward(u64),
     Totals,
+    /// Payment terms of a Trustless Work escrow, keyed by the seller who funded it.
+    Escrow(Address, Address),
 }
 
 #[contractevent]
@@ -417,6 +421,29 @@ pub struct BondSlashed {
     pub intent_id: u64,
     pub seller: Address,
     pub amount: i128,
+}
+
+/// A Trustless Work escrow whose release waits on a proven bank transfer. The anchor is the
+/// escrow's approver and release signer; it approves only once `paid` is set here, under the
+/// seller that deployed and funded the escrow.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowTerms {
+    /// Pinned at registration, as offers pin theirs.
+    pub spec: ProviderSpec,
+    pub payee_hash: BytesN<32>,
+    pub currency: Symbol,
+    pub fiat_due: i128,
+    pub created: u64,
+    pub paid: Option<Bytes>,
+}
+
+#[contractevent]
+pub struct EscrowProven {
+    #[topic]
+    pub escrow: Address,
+    pub seller: Address,
+    pub payment_id: Bytes,
 }
 
 #[contract]
@@ -750,6 +777,63 @@ fn fiat_due(amount: i128, price_e7: i128, decimals: u32) -> i128 {
 /// Verifies attestor signatures over a claim rebuilt from its parts: at least `threshold`
 /// distinct attestors of this rail must have signed. Once this passes, every byte of
 /// `provider`, `parameters` and `context` is attested.
+/// Verifies a payment claim: attestor signatures, provider, context, payee, currency, amount,
+/// payment time; then spends its nullifier so one transfer settles one thing, ever.
+/// Returns the payment id.
+#[allow(clippy::too_many_arguments)]
+fn check_payment(env: &Env, p: &Proof, spec: &ProviderSpec, context: &[u8], payee_hash: &BytesN<32>, currency: &Symbol, fiat_due: i128, created: u64) -> Bytes {
+    let env = env.clone();
+    verify_claim(&env, p, &spec.attestors, spec.threshold);
+
+    let mut buf = [0u8; proof::MAX_FIELD];
+    let ctx = copy(&env, &p.context, &mut buf);
+    let eq = |a: &[u8], b: &Bytes| Bytes::from_slice(&env, a) == *b;
+
+    if !eq(field(&env, ctx, &Bytes::from_slice(&env, b"providerHash")), &spec.provider_hash) {
+        panic_with_error!(&env, Error::WrongProvider);
+    }
+    if field(&env, ctx, &Bytes::from_slice(&env, b"contextMessage")) != context {
+        panic_with_error!(&env, Error::WrongIntent);
+    }
+    let payee = Bytes::from_slice(&env, field(&env, ctx, &spec.recipient_key));
+    if env.crypto().keccak256(&payee).to_bytes() != *payee_hash {
+        panic_with_error!(&env, Error::WrongRecipient);
+    }
+    if !spec.currency_key.is_empty() {
+        let cur = field(&env, ctx, &spec.currency_key);
+        if Symbol::new(&env, core::str::from_utf8(cur).unwrap_or("")) != *currency {
+            panic_with_error!(&env, Error::WrongCurrency);
+        }
+    }
+    let paid = proof::parse_decimal(field(&env, ctx, &spec.amount_key), spec.fiat_decimals)
+        .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField));
+    if paid < fiat_due {
+        panic_with_error!(&env, Error::AmountTooLow);
+    }
+    // payment must not predate the intent (stops replaying an old, unrelated transfer)
+    let paid_at = if spec.time_key.is_empty() {
+        p.timestamp_s as u64
+    } else {
+        let t = proof::parse_decimal(field(&env, ctx, &spec.time_key), 0)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField)) as u64;
+        if t > 100_000_000_000 { t / 1000 } else { t }
+    };
+    if paid_at + 300 < created {
+        panic_with_error!(&env, Error::PaymentBeforeIntent);
+    }
+    // one off-chain payment can settle one intent, ever
+    let pid = field(&env, ctx, &spec.payment_id_key);
+    let mut nb = spec.provider_hash.clone();
+    nb.push_back(b'|');
+    nb.extend_from_slice(pid);
+    let nullifier: BytesN<32> = env.crypto().keccak256(&nb).to_bytes();
+    if env.storage().persistent().has(&Key::Used(nullifier.clone())) {
+        panic_with_error!(&env, Error::PaymentAlreadyUsed);
+    }
+    save(&env, &Key::Used(nullifier), &true);
+    Bytes::from_slice(&env, pid)
+}
+
 fn verify_claim(env: &Env, p: &Proof, attestors: &Vec<BytesN<20>>, threshold: u32) {
     let mut pre = Bytes::new(env);
     pre.append(&p.provider);
@@ -1258,61 +1342,46 @@ impl Ramp {
             panic_with_error!(&env, Error::IntentExpired);
         }
         let o: Offer = load(&env, &Key::Offer(i.offer_id));
-        let spec = o.spec.clone();
-
-        verify_claim(&env, &p, &spec.attestors, spec.threshold);
-
-        let mut buf = [0u8; proof::MAX_FIELD];
-        let ctx = copy(&env, &p.context, &mut buf);
-        let eq = |a: &[u8], b: &Bytes| Bytes::from_slice(&env, a) == *b;
-
-        if !eq(field(&env, ctx, &Bytes::from_slice(&env, b"providerHash")), &spec.provider_hash) {
-            panic_with_error!(&env, Error::WrongProvider);
-        }
         // the buyer generated this claim for this intent: copying it from the mempool
         // into another intent fails here
         let mut idb = [0u8; 20];
         let n = proof::write_u64(intent_id, &mut idb);
-        if field(&env, ctx, &Bytes::from_slice(&env, b"contextMessage")) != &idb[..n] {
-            panic_with_error!(&env, Error::WrongIntent);
+        let pid = check_payment(&env, &p, &o.spec, &idb[..n], &o.payee_hash, &o.currency, i.fiat_due, i.created);
+        settle(&env, intent_id, &i, pid, true);
+    }
+
+    /// The seller registers the bank-transfer terms of a Trustless Work escrow they funded.
+    /// Keyed by seller, so nobody else can claim the escrow first. The escrow's contract id is
+    /// the claim's `contextMessage`: a proof made for one escrow, or for a Titian order, cannot
+    /// release another.
+    pub fn register_escrow(env: Env, seller: Address, escrow: Address, provider: Symbol, payee_hash: BytesN<32>, currency: Symbol, fiat_due: i128) {
+        seller.require_auth();
+        let k = Key::Escrow(seller, escrow);
+        if env.storage().persistent().has(&k) {
+            panic_with_error!(&env, Error::EscrowExists);
         }
-        let payee = Bytes::from_slice(&env, field(&env, ctx, &spec.recipient_key));
-        if env.crypto().keccak256(&payee).to_bytes() != o.payee_hash {
-            panic_with_error!(&env, Error::WrongRecipient);
+        if fiat_due <= 0 {
+            panic_with_error!(&env, Error::BadAmount);
         }
-        if !spec.currency_key.is_empty() {
-            let cur = field(&env, ctx, &spec.currency_key);
-            if Symbol::new(&env, core::str::from_utf8(cur).unwrap_or("")) != o.currency {
-                panic_with_error!(&env, Error::WrongCurrency);
-            }
+        let spec: ProviderSpec = load(&env, &Key::Provider(provider));
+        save(&env, &k, &EscrowTerms { spec, payee_hash, currency, fiat_due, created: env.ledger().timestamp(), paid: None });
+    }
+
+    /// Checks a bank-transfer claim against a registered escrow's terms, exactly as `fulfill`
+    /// checks one against an order, and records it. Anyone may submit.
+    pub fn prove_escrow(env: Env, seller: Address, escrow: Address, p: Proof) {
+        let k = Key::Escrow(seller.clone(), escrow.clone());
+        let mut t: EscrowTerms = load(&env, &k);
+        if t.paid.is_some() {
+            panic_with_error!(&env, Error::EscrowPaid);
         }
-        let paid = proof::parse_decimal(field(&env, ctx, &spec.amount_key), spec.fiat_decimals)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField));
-        if paid < i.fiat_due {
-            panic_with_error!(&env, Error::AmountTooLow);
-        }
-        // payment must not predate the intent (stops replaying an old, unrelated transfer)
-        let paid_at = if spec.time_key.is_empty() {
-            p.timestamp_s as u64
-        } else {
-            let t = proof::parse_decimal(field(&env, ctx, &spec.time_key), 0)
-                .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField)) as u64;
-            if t > 100_000_000_000 { t / 1000 } else { t }
-        };
-        if paid_at + 300 < i.created {
-            panic_with_error!(&env, Error::PaymentBeforeIntent);
-        }
-        // one off-chain payment can settle one intent, ever
-        let pid = field(&env, ctx, &spec.payment_id_key);
-        let mut nb = spec.provider_hash.clone();
-        nb.push_back(b'|');
-        nb.extend_from_slice(pid);
-        let nullifier: BytesN<32> = env.crypto().keccak256(&nb).to_bytes();
-        if env.storage().persistent().has(&Key::Used(nullifier.clone())) {
-            panic_with_error!(&env, Error::PaymentAlreadyUsed);
-        }
-        save(&env, &Key::Used(nullifier), &true);
-        settle(&env, intent_id, &i, Bytes::from_slice(&env, pid), true);
+        let id = escrow.to_string();
+        let mut idb = [0u8; 56];
+        id.copy_into_slice(&mut idb[..id.len() as usize]);
+        let pid = check_payment(&env, &p, &t.spec, &idb[..id.len() as usize], &t.payee_hash, &t.currency, t.fiat_due, t.created);
+        t.paid = Some(pid.clone());
+        save(&env, &k, &t);
+        EscrowProven { escrow, seller, payment_id: pid }.publish(&env);
     }
 
     // ---- views ----
@@ -1386,6 +1455,9 @@ impl Ramp {
         env.storage().persistent().get(&Key::Totals).unwrap_or_default()
     }
     /// The cash-out offer a remittance intent became, for tracking it.
+    pub fn escrow(env: Env, seller: Address, escrow: Address) -> Option<EscrowTerms> {
+        env.storage().persistent().get(&Key::Escrow(seller, escrow))
+    }
     pub fn onward_offer(env: Env, intent_id: u64) -> Option<u64> {
         env.storage().persistent().get(&Key::Onward(intent_id))
     }

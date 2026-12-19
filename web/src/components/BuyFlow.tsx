@@ -1,8 +1,10 @@
 "use client";
 
-import { connectWallet, signWith } from "@/lib/wallet";
+import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { useEffect, useMemo, useState } from "react";
 import { TamperPanel } from "./TamperPanel";
+import { ReceiptHash } from "./ReceiptHash";
+import { EscrowPanel } from "./EscrowPanel";
 import { Steps } from "./Bridge";
 import { useT } from "./Lang";
 import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
@@ -58,16 +60,6 @@ function PayQr({ currency, payee, amount, order }: { currency: string; payee: st
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const usdc = (stroops: string | number) => Number(stroops) / 1e7;
-
-/** SEP-10 sign-in against this anchor; returns the session token. */
-async function signIn(account: string, sign: (xdr: string) => Promise<string>): Promise<string> {
-  const ch = await fetch(`/auth?account=${account}`).then((r) => r.json());
-  if (!ch.transaction) throw new Error(ch.error ?? "could not get a sign-in challenge");
-  const r = await fetch("/auth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ transaction: await sign(ch.transaction) }) });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error ?? "sign-in failed");
-  return j.token;
-}
 
 async function post<T>(url: string, data: unknown): Promise<T> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
@@ -348,6 +340,9 @@ export function BuyFlow({
                   <button key={o.id} type="button" className="item" aria-pressed={o.id === offer?.id} onClick={() => setOfferId(o.id)}>
                     <span>
                       <span className="name">{o.price.toFixed(4)} {o.currency}</span>
+                      {/* ponytail: tiers from the on-chain record only (sales, disputes lost, volume) */}
+                      {!o.lost && o.fills >= 20 && o.volume >= 1000 && <span className="badge gold" title="20+ sales, 1,000+ USDC sold, no dispute lost">trusted</span>}
+                      {!o.lost && o.fills >= 5 && !(o.fills >= 20 && o.volume >= 1000) && <span className="badge" title="5+ sales on-chain and no dispute lost">reliable</span>}
                       <br />
                       <span className="k">
                         {o.expires ? "a remittance cash-out" : o.rail}, seller {short(o.seller)}, {o.fills} sale{o.fills === 1 ? "" : "s"}
@@ -431,6 +426,7 @@ export function BuyFlow({
               <p className="note">
                 {(feeBps / 100).toFixed(2)}% fee, taken in USDC. The price is checked against the Reflector oracle when you reserve.
               </p>
+              {session && !remit && <EscrowPanel token={session} />}
             </>
           )}
 
@@ -469,6 +465,7 @@ export function BuyFlow({
                   ))}
                   <label htmlFor="ev" className="k">Add a note for the panel (public on-chain: a bank reference, the time you paid, a receipt&apos;s sha256)</label>
                   <textarea id="ev" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <ReceiptHash onHash={(l) => setNote((n) => (n ? n + " · " : "") + l)} />
                   <button type="button" className="btn ghost plain" disabled={!!busy || !note.trim()} onClick={sendNote}>
                     {busy === "dispute" ? t("Recording…") : t("Add note")}
                   </button>

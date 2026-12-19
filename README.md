@@ -11,10 +11,19 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 - Demo video (3:45): https://youtu.be/CaUh_netMB0
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CBD6T26U74YNHFJICMGZPBV6TUPAPAJGVHZBEADT7RCZVJWS3V6OQARY`](https://stellar.expert/explorer/testnet/contract/CBD6T26U74YNHFJICMGZPBV6TUPAPAJGVHZBEADT7RCZVJWS3V6OQARY)
+- Escrow contract: [`CBPH6HLAXS3N4VLHSYMRIIRQCCQVQTUZWOXOPYKY4S7ELRJJONVFBQSX`](https://stellar.expert/explorer/testnet/contract/CBPH6HLAXS3N4VLHSYMRIIRQCCQVQTUZWOXOPYKY4S7ELRJJONVFBQSX)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
+
+## Three minutes, for judges
+
+1. https://titian-six.vercel.app → **Test wallet** → **Reserve 10 USDC**.
+2. Open **Try to cheat the contract first** and press each attack: the contract names the check that failed.
+3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
+4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
+5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
+6. `cargo test` in `contracts/ramp` (34 tests) includes a real Reclaim production proof.
 
 ## The problem
 
@@ -80,7 +89,7 @@ on-chain digest matches what Reclaim attestors actually sign.
 | Mechanism | What it does |
 |---|---|
 | Rules pinned per offer | An offer stores the attestors, threshold and field names it was listed with. A new rail config, or a stolen admin key, cannot release existing escrow. Test: `admin_cannot_swap_attestors_under_an_offer`. |
-| Private payee | The seller's IBAN / PIX key is not on-chain in the clear. The offer stores `keccak256(payee)`, which the contract matches against the proof, plus the payee sealed with AES-256-GCM for the anchor. The anchor reveals it only to the buyer who reserved. |
+| Private payee | The seller's IBAN / PIX key is not stored on-chain in the clear. The offer stores `keccak256(payee)`, which the contract matches against the proof, plus the payee sealed with AES-256-GCM for the anchor. The anchor reveals it only to the buyer who reserved. The settlement transaction does carry the buyer's transfer record, which names the recipient: hiding that as well needs the claim checked inside a SNARK, which is the next step (see below). |
 | `seller_release` | If the proof service is down, the seller confirms the money arrived and releases the USDC by hand. |
 | `dispute` / `vote` | The buyer (through the anchor), the caller or the seller freezes an open order. Both sides can attach notes on-chain (`add_evidence`: a bank reference, a payment time, a receipt's sha256). A panel of arbiters votes, and k matching votes (2 of 3 on testnet) execute. The panel can only send the order to the buyer or back to the seller, and a late valid proof still settles it. If the panel has not decided 7 days after expiry, anyone can return it to the seller, so a dispute cannot freeze liquidity forever. Open disputes, votes and notes are public at `/disputes`. Test: `panel_votes_and_slashes_the_bond`. |
 | Seller bond | Listing an offer locks a bond on top of it (5% on testnet). When the panel rules for the buyer, 10% of the order moves from the seller's bond to the buyer, capped at the bond. A seller who ignores real payments pays for it, and their "disputes lost" count shows next to every offer. |
@@ -107,6 +116,45 @@ sender sees what the recipient gets and how that compares with the World Bank's 
 money (about 6.5%; Titian's cost is the 0.25% fee plus the EUR seller's premium). Test: `remittance_becomes_a_cash_out_offer`.
 
 <img src="docs/remit.png" width="380" alt="Send to someone's bank"> <img src="docs/pay.png" width="380" alt="Pay card with SEPA QR">
+
+### Large orders: Trustless Work escrows, released by a Titian proof
+
+An offer caps its order size, and some trades are bigger than any one offer. For those, the seller locks the USDC
+in a **[Trustless Work](https://trustlesswork.com) single-release escrow** instead, with the buyer as its receiver,
+and Titian becomes the escrow's judge:
+
+| Trustless Work role | Who | Why |
+|---|---|---|
+| signer (deploys, funds) | the seller | the USDC is theirs |
+| receiver | the buyer | gets the USDC |
+| approver, service provider, release signer, platform | the Titian anchor | acts only after the contract checked the transfer |
+| dispute resolver | the Titian arbiter | the same panel side that rules on orders |
+
+1. The seller deploys and funds the escrow through the Trustless Work API, then calls `register_escrow` on the
+   Titian contract with the payment terms: rail, keccak(payee), currency and fiat due. The terms are keyed by the
+   seller, so nobody can register an escrow before its seller does.
+2. The buyer pays by bank transfer and makes the claim with the **escrow's contract id as `contextMessage`**.
+3. `prove_escrow` runs the same checks `fulfill` runs for an order (attestor signatures, provider, payee, currency,
+   amount, payment time) and spends the same nullifier. One bank transfer can settle an order or an escrow, never
+   both. It records the payment id and emits `EscrowProven`.
+4. The anchor checks that the escrow is this seller's and this buyer's, then marks the milestone (evidence: the
+   proof's tx), approves it and releases the funds through Trustless Work.
+
+Safeguards around the escrow:
+
+- **Terms check before paying.** The buyer's page (`/escrow/<id>?seller=…`) compares what Trustless Work shows
+  (the payee, amount and currency in the escrow's description) with what Titian will check (`payee_hash`,
+  `fiat_due`, currency), and checks that the escrow is fully funded. If anything differs it says *do not pay*, and
+  the server refuses to prove it. A seller cannot advertise 100 EUR and register 200.
+- **Unpaid after 24 hours.** With no proven transfer, anyone can freeze the escrow (`dispute-escrow`, signed by the
+  anchor as approver), and the arbiter returns it to the seller: `node web/scripts/tw-resolve.ts <escrow> seller`.
+- **Real rails.** `/api/reclaim/start {escrow, seller}` opens a Reclaim session with the escrow id as
+  `contextMessage`; the callback sees a contract id instead of an order number and runs the same settlement.
+
+Two ways in. On the buy card after signing in, "Large order? Lock it in a Trustless Work escrow" opens one from the
+demo seller (testnet, up to 10 USDC, demo bank). On `/sell`, "Large order for one buyer" has **your own wallet** sign
+the deploy, the funding and `register_escrow`, then gives you the buyer's link. Code: `web/src/lib/tw.ts`,
+`web/src/lib/escrow.ts`, `web/src/app/api/escrow/route.ts`. Test: `proves_payments_for_trustless_work_escrows`.
 
 ### Getting started without XLM
 
@@ -177,6 +225,7 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Soroban host crypto: `keccak256`, `secp256k1_recover` | zkTLS claim verification, payee hash |
 | Reflector oracle (forex feed: `prices` time-weighted average, `lastprice` fallback, `decimals`) | price band on offers and intents; `fair_price` view |
 | Stellar Asset Contract for Circle testnet USDC (`transfer`, `try_transfer`) | escrow transfers, protocol fee |
+| Trustless Work single-release escrows (REST API, XDR signed by each role) | large orders, released after `prove_escrow` (`web/src/lib/tw.ts`) |
 | SEP-1 `stellar.toml`, SEP-10 web auth, SEP-12 customer, SEP-24 interactive deposit, SEP-38 quotes | `web/src/app/.well-known`, `auth`, `kyc`, `sep24`, `sep38` |
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
@@ -199,7 +248,10 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 5. **Disputes:** on the buy screen, **I paid but the proof fails** freezes the order and lets you add notes for the
    panel. It shows up at `/disputes` with the three jurors drawn for it, who vote there with their wallet, or from a
    terminal: `node web/scripts/vote.ts <order> buyer`. Anyone can stake to join the pool on the same page.
-6. **From a script:** `node web/scripts/sep24-wallet.ts https://titian-six.vercel.app` plays the wallet side of the
+6. **Large orders (Trustless Work):** signed in on the buy card, open **Large order? Lock it in a Trustless Work
+   escrow** for the demo seller, or, as a seller on `/sell`, use **Large order for one buyer** to have your own wallet
+   deploy, fund and register an escrow, and send the buyer its `/escrow/<id>` page.
+7. **From a script:** `node web/scripts/sep24-wallet.ts https://titian-six.vercel.app` plays the wallet side of the
    protocol (SEP-1 → SEP-10 → SEP-24 → reserve → prove → poll status). `node web/scripts/smoke.ts` runs, on testnet, a
    purchase by a sponsored 0-XLM buyer, a remittance that becomes a BRL cash-out offer, and a dispute with a note,
    two panel votes and a slashed bond.
@@ -252,6 +304,30 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
     Atom feed otherwise.
 - **Languages.** English by default. Navigation, the landing page and the buy flow switch to Bahasa Indonesia or
   Portuguese (Brazil).
+
+## Things we learned the hard way
+
+Notes for the next team building on Soroban:
+
+- **The PRNG seed differs between simulation and execution.** Our first jury draw wrote only the jurors it drew.
+  Simulation drew one set, the real run drew another, and the transaction failed with
+  `INVOKE_HOST_FUNCTION_RESOURCE_LIMIT_EXCEEDED` because it wrote entries outside its footprint. Keep the
+  footprint independent of `env.prng()`: `draw_panel` now updates every eligible juror and only the values depend
+  on the draw. The pool is capped at 30 so that footprint stays bounded.
+- **`signAndSend` in stellar-sdk 17 resolves when the transaction FAILED.** Only reading `.result` throws, so code
+  that keeps just the hash reports success. `web/src/lib/ramp.ts` patches it once for every client.
+- **Reflector's `twap()` and cross-price functions are gone** from the live contracts (`MissingValue`). Average
+  `prices(asset, n)` yourself. Ours weights each record by how long it was current.
+- **Reclaim moved to Builder** (build.reclaimprotocol.org). New accounts use an org token and signed callbacks, and
+  proofs arrive as a JWS whose payload holds `results[].requests[].proof`. The claim format the contract verifies is
+  unchanged.
+- **Why there is no SNARK yet.** Protocol 25 brought BN254 pairings to Soroban (testnet runs protocol 30), so a
+  Groth16 verifier fits in a contract. The useful circuit, though, would check the attestor's secp256k1 signature
+  and keccak digest over the TLS claim, millions of constraints, so that the settlement transaction no longer
+  carries the transfer record. A toy circuit would add a checkbox, not privacy, so the contract verifies the
+  attestation directly, and we say so.
+- **Testnet per-transaction limits** (200 reads, 200 writes, 400 footprint entries) are what bound the juror pool
+  and the open-intent scan, not gas.
 
 ## Repository
 

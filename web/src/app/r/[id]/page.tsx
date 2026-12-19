@@ -56,7 +56,7 @@ export default async function Track({ params }: PageProps<"/r/[id]">) {
         </ol>
         <p className="note">
           Refundable to the sender from {new Date(Number(o.expires) * 1000).toUTCString()} if no buyer has paid by then. The recipient&apos;s
-          account is never on-chain in the clear: the contract only matches its hash against the buyer&apos;s proof.
+          account is not stored on-chain in the clear: the order holds its hash, which the contract matches against the buyer&apos;s proof.
         </p>
         {expired && !o.closed && o.locked === 0n && <RefundButton offerId={Number(offerId)} />}
       </section>

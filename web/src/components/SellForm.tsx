@@ -5,6 +5,8 @@ import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stella
 import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
 import { connectWallet, signWith } from "@/lib/wallet";
+import { SellerEscrow } from "./SellerEscrow";
+import { ReceiptHash } from "./ReceiptHash";
 
 const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 const USDC = new Asset("USDC", USDC_ISSUER);
@@ -302,6 +304,7 @@ export function SellForm() {
               {o.disputed && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <input aria-label={`Note for the panel on order ${o.intentId}`} placeholder="Note for the panel (public)" maxLength={500} value={notes[o.intentId] ?? ""} onChange={(e) => setNotes({ ...notes, [o.intentId]: e.target.value })} />
+                  <ReceiptHash onHash={(l) => setNotes({ ...notes, [o.intentId]: ((notes[o.intentId] ?? "") ? notes[o.intentId] + " · " : "") + l })} />
                   <button className="btn ghost" disabled={!!busy || !(notes[o.intentId] ?? "").trim()} onClick={() => addNote(o)}>Add note</button>
                 </div>
               )}
@@ -350,6 +353,7 @@ export function SellForm() {
             Reserved USDC stays locked until the buyer proves payment, you release it, or the hour runs out. A remittance you sent
             shows here too: it is a cash-out offer in your name until a buyer pays your recipient.
           </p>
+          <SellerEscrow addr={addr} offers={mine} />
         </section>
       </div>
     </div>
