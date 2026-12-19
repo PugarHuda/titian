@@ -1,0 +1,51 @@
+import { connection } from "next/server";
+import { stats } from "@/lib/stats";
+
+const f = (x: number, d = 2) => x.toLocaleString("en", { maximumFractionDigits: d });
+
+export default async function Stats() {
+  await connection();
+  const s = await stats();
+  const w = s.week;
+  const r = s.reserves;
+  return (
+    <div className="page">
+      <div className="page-head">
+        <p className="kicker">Last 7 days, from contract events</p>
+        <h1>Numbers</h1>
+        <p className="lede">Every figure here is read from the escrow contract on Stellar testnet when you load the page. Nothing is self-reported.</p>
+      </div>
+      <div className="stat-grid">
+        <div className="stat"><b>{w.settled}</b><span>orders settled, of {w.orders} opened</span></div>
+        <div className="stat"><b>{f(w.volume)}</b><span>USDC released to buyers</span></div>
+        <div className="stat"><b>{w.medianMinutes === null ? "–" : `${f(w.medianMinutes, 1)} min`}</b><span>median time from reserving to release</span></div>
+        <div className="stat"><b>{w.settled ? `${Math.round((w.byProof / w.settled) * 100)}%` : "–"}</b><span>released by a bank proof, no human involved</span></div>
+        <div className="stat"><b>{w.disputes}</b><span>disputes; {w.byPanel} decided by the panel, {f(w.slashed)} USDC of bonds slashed</span></div>
+        <div className="stat"><b>{w.remittances}</b><span>remittances turned into cash-out offers</span></div>
+        <div className="stat"><b>{s.live.offers}</b><span>offers taking orders, from {s.live.sellers} sellers</span></div>
+        <div className="stat"><b>{s.live.jurors}</b><span>staked jurors in the dispute pool</span></div>
+      </div>
+
+      <section className="panel mt">
+        <h2>Proof of reserves</h2>
+        <p className="sub">What the contract owes, offer by offer and juror by juror, against the USDC it actually holds.</p>
+        <table className="reserves">
+          <tbody>
+            <tr><td>USDC for sale</td><td>{f(r.available, 7)}</td></tr>
+            <tr><td>USDC held for open orders</td><td>{f(r.locked, 7)}</td></tr>
+            <tr><td>Seller bonds</td><td>{f(r.bonds, 7)}</td></tr>
+            <tr><td>Juror stakes</td><td>{f(r.stakes, 7)}</td></tr>
+            <tr className="total"><td>Owed</td><td>{f(r.owed, 7)}</td></tr>
+            <tr className="total"><td>Held by the contract</td><td>{f(r.held, 7)}</td></tr>
+          </tbody>
+        </table>
+        <p className={r.ok ? "okmsg" : "err"}>
+          {r.ok ? "They match to the last stroop. The randomised test escrow_always_backs_every_offer checks the same equality after every step." : "They do not match: please report this."}
+        </p>
+      </section>
+    </div>
+  );
+}
+
+// Request-time page: live numbers on every load.
+export const instant = false;

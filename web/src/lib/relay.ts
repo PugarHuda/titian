@@ -113,7 +113,7 @@ export function contractError(e: unknown): string {
     "17": "payment is older than the intent", "18": "this payment was already used", "19": "proof is missing a required field", "20": "SEP-24 reference already used", "21": "this address already has an open order: finish or wait for it to expire",
     "22": "that is above this account's limit: each completed purchase raises it", "23": "only the buyer or seller can dispute this order", "24": "this order is in dispute: the panel decides it",
     "25": "this order is not in dispute", "26": "fee above the 1% cap",
-    "27": "outside this seller's order size", "28": "you already voted on this dispute", "29": "only panel members can vote", "30": "an order is still open on this offer",
+    "27": "outside this seller's order size", "28": "you already voted on this dispute", "29": "only members drawn for this dispute can vote", "30": "an order is still open on this offer", "31": "three of your orders expired unpaid today: you can order again 24 hours after the last one", "32": "this offer is paused or closed", "33": "the juror stake is too low", "34": "you sit on an open dispute: leave the panel once it is decided",
   };
   return code ? `contract rejected: ${names[code] ?? `error #${code}`}` : m.slice(0, 300);
 }

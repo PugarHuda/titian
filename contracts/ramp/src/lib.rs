@@ -65,6 +65,10 @@ pub enum Error {
     AlreadyVoted = 28,
     NotArbiter = 29,
     OfferBusy = 30,
+    Cooldown = 31,
+    Paused = 32,
+    StakeTooLow = 33,
+    JurorBusy = 34,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -78,6 +82,15 @@ const SLASH_BPS: i128 = 1_000;
 /// Evidence notes per intent, and bytes per note.
 const MAX_EVIDENCE: u32 = 8;
 const MAX_NOTE: u32 = 512;
+/// Orders a buyer may let expire (or lose to the panel) in a day before a 24-hour cooldown.
+const MAX_STRIKES: u32 = 3;
+const STRIKE_WINDOW: u64 = 86_400;
+/// A remittance's cash-out offer is refundable to the sender by anyone after this.
+const REMIT_TTL: u64 = 2 * 86_400;
+/// Members drawn per dispute.
+const PANEL_SIZE: u32 = 3;
+/// A seller with this many sales and no lost disputes posts half the bond.
+const TRUSTED_FILLS: u32 = 10;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,8 +102,9 @@ pub struct Config {
     pub band_bps: u32,
     /// Seconds a buyer has to pay and prove before liquidity returns to the seller.
     pub intent_ttl: u64,
-    /// Dispute panel: `arbiter_k` matching votes settle a dispute, only to the buyer or back to
-    /// the seller.
+    /// Standing arbiters, drawn only when the staked juror pool cannot fill a panel.
+    /// `arbiter_k` matching votes of the drawn panel settle a dispute, only to the buyer or
+    /// back to the seller.
     pub arbiters: Vec<Address>,
     pub arbiter_k: u32,
     /// Bond a seller posts with an offer, basis points of its size. Slashed toward a buyer
@@ -103,6 +117,17 @@ pub struct Config {
     /// again, up to `max_limit`. Bounds what one fresh account can lock without paying.
     pub base_limit: i128,
     pub max_limit: i128,
+    /// USDC a seller stakes to join the juror pool. 0 = pool closed.
+    pub juror_stake: i128,
+}
+
+/// A staked member of the juror pool.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Juror {
+    pub stake: i128,
+    /// Disputes this juror sits on right now. They can leave only at 0.
+    pub cases: u32,
 }
 
 /// How to read one payment app's Reclaim claim. Keys are names inside
@@ -155,6 +180,16 @@ pub struct Offer {
     /// If set, this address must co-sign every intent (an anchor that rate-limits buyers,
     /// like ZKP2P's gating service). Unset = anyone may reserve.
     pub gate: Option<Address>,
+    /// Set: the price floats at the oracle rate plus this many basis points, so it never
+    /// goes stale. Unset: `price_e7` is fixed.
+    pub premium_bps: Option<i32>,
+    /// No new orders while paused (the seller is away).
+    pub paused: bool,
+    /// 0, or the time after which anyone may close the offer back to its seller.
+    pub expires: u64,
+    /// USDC sold from this offer so far.
+    pub sold: i128,
+    pub closed: bool,
 }
 
 /// Seller-chosen order rules for a new offer.
@@ -164,6 +199,8 @@ pub struct Terms {
     pub min_order: i128,
     pub max_order: i128,
     pub gate: Option<Address>,
+    /// Float at the oracle rate plus this premium (within the band) instead of a fixed price.
+    pub premium_bps: Option<i32>,
 }
 
 /// Where a buyer's USDC goes next instead of their wallet: a cash-out offer in the
@@ -245,6 +282,9 @@ pub struct Reputation {
     pub secs: u64,
     /// Disputes the panel decided against this seller.
     pub lost: u32,
+    /// Buyer side: orders left to expire or lost to the panel since `strike_at`.
+    pub strikes: u32,
+    pub strike_at: u64,
 }
 
 /// A Reclaim claim as returned by the js-sdk (`proof.claimData` + its signatures).
@@ -282,6 +322,12 @@ enum Key {
     Open(Address, Address),
     Evidence(u64),
     Votes(u64),
+    /// Members drawn for one dispute.
+    Panel(u64),
+    Pool,
+    Juror(Address),
+    /// The cash-out offer a remittance intent became.
+    Onward(u64),
 }
 
 #[contractevent]
@@ -438,6 +484,69 @@ fn buyer_limit(env: &Env, c: &Config, recipient: &Address) -> i128 {
     (c.base_limit * (1 + r.fills as i128)).min(c.max_limit)
 }
 
+/// An order the buyer let expire, or lost to the panel. Three in a day: 24 hours off.
+fn strike(env: &Env, buyer: &Address) {
+    let key = Key::Buyer(buyer.clone());
+    let mut r: Reputation = env.storage().persistent().get(&key).unwrap_or_default();
+    let now = env.ledger().timestamp();
+    if now >= r.strike_at + STRIKE_WINDOW {
+        r.strikes = 0;
+    }
+    r.strikes += 1;
+    r.strike_at = now;
+    save(env, &key, &r);
+}
+
+fn float_price(env: &Env, c: &Config, currency: &Symbol, premium_bps: i32) -> i128 {
+    if premium_bps.unsigned_abs() > c.band_bps {
+        panic_with_error!(env, Error::PriceOutOfBand);
+    }
+    fair_price_e7(env, c, currency) * (10_000 + premium_bps as i128) / 10_000
+}
+
+/// What a buyer pays per USDC right now: the fixed price, or oracle + premium.
+fn price_of(env: &Env, c: &Config, o: &Offer) -> i128 {
+    match o.premium_bps {
+        Some(p) => float_price(env, c, &o.currency, p),
+        None => o.price_e7,
+    }
+}
+
+/// Draws the panel for a dispute: up to PANEL_SIZE staked jurors at random, never a party
+/// to the order, topped up from the admin's standing arbiters if the pool is too small.
+/// Soroban's PRNG is seeded per ledger: good enough to stop parties choosing their jurors,
+/// not a VRF.
+fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
+    let is_party = |a: &Address| *a == i.caller || *a == i.recipient || *a == o.seller;
+    let pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(env));
+    let mut eligible = Vec::new(env);
+    for a in pool.iter() {
+        if !is_party(&a) {
+            eligible.push_back(a);
+        }
+    }
+    let mut panel = Vec::new(env);
+    while panel.len() < PANEL_SIZE && !eligible.is_empty() {
+        let k = env.prng().gen_range::<u64>(0..eligible.len() as u64) as u32;
+        let a = eligible.get(k).unwrap();
+        eligible.remove(k);
+        let jk = Key::Juror(a.clone());
+        let mut j: Juror = load(env, &jk);
+        j.cases += 1;
+        save(env, &jk, &j);
+        panel.push_back(a);
+    }
+    for a in c.arbiters.iter() {
+        if panel.len() >= PANEL_SIZE {
+            break;
+        }
+        if !is_party(&a) && !panel.contains(&a) {
+            panel.push_back(a);
+        }
+    }
+    panel
+}
+
 fn bump_rep(env: &Env, key: Key, amount: i128, secs: u64) {
     let mut rep: Reputation = env.storage().persistent().get(&key).unwrap_or_default();
     rep.fills += 1;
@@ -460,6 +569,7 @@ fn party(env: &Env, by: &Address, i: &Intent, o: &Offer) {
 fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool) {
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
     o.locked -= i.amount;
+    o.sold += i.amount;
     save(env, &Key::Offer(i.offer_id), &o);
     close(env, intent_id, i);
     let secs = env.ledger().timestamp().saturating_sub(i.created);
@@ -476,7 +586,8 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     set_ref(env, &done, intent_id, RefState::Completed);
     let net = i.amount - fee;
     match i.onward.first() {
-        // remittance: the USDC never leaves escrow; it becomes the recipient's cash-out offer
+        // remittance: the USDC never leaves escrow; it becomes the recipient's cash-out offer,
+        // floating at the oracle rate so it never goes stale, refundable after REMIT_TTL
         Some(w) => {
             let spec: ProviderSpec = load(env, &Key::Provider(w.provider.clone()));
             let price_e7 = fair_price_e7(env, &c, &w.currency);
@@ -495,8 +606,14 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
                 min_order: 0,
                 max_order: 0,
                 gate: o.gate.clone(),
+                premium_bps: Some(0),
+                paused: false,
+                expires: env.ledger().timestamp() + REMIT_TTL,
+                sold: 0,
+                closed: false,
             };
             save(env, &Key::Offer(id), &offer);
+            save(env, &Key::Onward(intent_id), &id);
             OfferCreated { offer_id: id, seller: i.recipient.clone(), currency: w.currency.clone(), price_e7, amount: net }.publish(env);
         }
         None => t.transfer(&me, &i.recipient, &net),
@@ -504,8 +621,11 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     IntentFulfilled { intent_id, recipient: i.recipient.clone(), amount: net, payment_id }.publish(env);
 }
 
-/// Returns an intent's USDC to its offer.
-fn unwind(env: &Env, intent_id: u64, i: &Intent) {
+/// Returns an intent's USDC to its offer. `strike`: the buyer let it expire or lost it.
+fn unwind(env: &Env, intent_id: u64, i: &Intent, strike_buyer: bool) {
+    if strike_buyer {
+        strike(env, &i.recipient);
+    }
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
     o.locked -= i.amount;
     o.available += i.amount;
@@ -518,6 +638,15 @@ fn unwind(env: &Env, intent_id: u64, i: &Intent) {
 fn close(env: &Env, intent_id: u64, i: &Intent) {
     env.storage().persistent().remove(&Key::Intent(intent_id));
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
+    // the case is over however it ended: its jurors are free to leave the pool again
+    let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
+    for a in panel.iter() {
+        let jk = Key::Juror(a);
+        if let Some(mut j) = env.storage().persistent().get::<Key, Juror>(&jk) {
+            j.cases = j.cases.saturating_sub(1);
+            save(env, &jk, &j);
+        }
+    }
 }
 
 fn check_band(env: &Env, c: &Config, currency: &Symbol, price_e7: i128) {
@@ -609,6 +738,7 @@ impl Ramp {
             fee_to: admin,
             base_limit: 100 * USDC_UNIT,
             max_limit: 1_000 * USDC_UNIT,
+            juror_stake: 10 * USDC_UNIT,
         };
         env.storage().instance().set(&Key::Config, &c);
     }
@@ -629,7 +759,7 @@ impl Ramp {
         if fee_bps > MAX_FEE_BPS {
             panic_with_error!(&env, Error::FeeTooHigh);
         }
-        if base_limit <= 0 || max_limit < base_limit || arbiter_k == 0 || arbiter_k > arbiters.len() || bond_bps > 10_000 {
+        if base_limit <= 0 || max_limit < base_limit || arbiter_k == 0 || arbiter_k > PANEL_SIZE || arbiters.is_empty() || bond_bps > 10_000 {
             panic_with_error!(&env, Error::BadAmount);
         }
         c.fee_bps = fee_bps;
@@ -639,6 +769,17 @@ impl Ramp {
         c.bond_bps = bond_bps;
         c.base_limit = base_limit;
         c.max_limit = max_limit;
+        env.storage().instance().set(&Key::Config, &c);
+    }
+
+    /// Stake needed to join the juror pool (0 closes it to new members).
+    pub fn set_jury(env: Env, juror_stake: i128) {
+        let mut c = cfg(&env);
+        c.admin.require_auth();
+        if juror_stake < 0 {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        c.juror_stake = juror_stake;
         env.storage().instance().set(&Key::Config, &c);
     }
 
@@ -652,7 +793,9 @@ impl Ramp {
 
     // ---- sellers ----
 
-    /// Locks `amount` USDC for sale plus a bond of `bond_bps` of it.
+    /// Locks `amount` USDC for sale plus a bond of `bond_bps` of it (half that for a seller
+    /// with TRUSTED_FILLS sales and no lost dispute). With `terms.premium_bps` the price
+    /// floats at the oracle rate plus the premium and `price_e7` is ignored.
     #[allow(clippy::too_many_arguments)]
     pub fn create_offer(
         env: Env,
@@ -666,7 +809,7 @@ impl Ramp {
         terms: Terms,
     ) -> u64 {
         seller.require_auth();
-        if amount <= 0 || price_e7 <= 0 || terms.min_order < 0 || terms.max_order < 0 || (terms.max_order > 0 && terms.max_order < terms.min_order) {
+        if amount <= 0 || (terms.premium_bps.is_none() && price_e7 <= 0) || terms.min_order < 0 || terms.max_order < 0 || (terms.max_order > 0 && terms.max_order < terms.min_order) {
             panic_with_error!(&env, Error::BadAmount);
         }
         let spec: ProviderSpec = env
@@ -678,8 +821,16 @@ impl Ramp {
             panic_with_error!(&env, Error::FieldTooLarge);
         }
         let c = cfg(&env);
-        check_band(&env, &c, &currency, price_e7);
-        let bond = amount * c.bond_bps as i128 / 10_000;
+        let price_e7 = match terms.premium_bps {
+            Some(p) => float_price(&env, &c, &currency, p),
+            None => {
+                check_band(&env, &c, &currency, price_e7);
+                price_e7
+            }
+        };
+        let rep: Reputation = env.storage().persistent().get(&Key::Rep(seller.clone())).unwrap_or_default();
+        let bond_bps = if rep.fills >= TRUSTED_FILLS && rep.lost == 0 { c.bond_bps / 2 } else { c.bond_bps };
+        let bond = amount * bond_bps as i128 / 10_000;
         token::Client::new(&env, &c.usdc).transfer(&seller, &env.current_contract_address(), &(amount + bond));
         let id = next_id(&env, Key::NextOffer);
         let offer = Offer {
@@ -696,17 +847,41 @@ impl Ramp {
             min_order: terms.min_order,
             max_order: terms.max_order,
             gate: terms.gate,
+            premium_bps: terms.premium_bps,
+            paused: false,
+            expires: 0,
+            sold: 0,
+            closed: false,
         };
         save(&env, &Key::Offer(id), &offer);
         OfferCreated { offer_id: id, seller, currency, price_e7, amount }.publish(&env);
         id
     }
 
+    /// Switches the offer to a fixed price.
     pub fn set_price(env: Env, offer_id: u64, price_e7: i128) {
         let mut o: Offer = load(&env, &Key::Offer(offer_id));
         o.seller.require_auth();
         check_band(&env, &cfg(&env), &o.currency, price_e7);
         o.price_e7 = price_e7;
+        o.premium_bps = None;
+        save(&env, &Key::Offer(offer_id), &o);
+    }
+
+    /// Switches the offer to float at the oracle rate plus `premium_bps`.
+    pub fn set_premium(env: Env, offer_id: u64, premium_bps: i32) {
+        let mut o: Offer = load(&env, &Key::Offer(offer_id));
+        o.seller.require_auth();
+        o.price_e7 = float_price(&env, &cfg(&env), &o.currency, premium_bps);
+        o.premium_bps = Some(premium_bps);
+        save(&env, &Key::Offer(offer_id), &o);
+    }
+
+    /// Stops (or resumes) new orders on an offer while the seller is away.
+    pub fn set_paused(env: Env, offer_id: u64, paused: bool) {
+        let mut o: Offer = load(&env, &Key::Offer(offer_id));
+        o.seller.require_auth();
+        o.paused = paused;
         save(&env, &Key::Offer(offer_id), &o);
     }
 
@@ -722,16 +897,21 @@ impl Ramp {
         token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &o.seller, &amount);
     }
 
-    /// Takes back everything, bond included. Only once no intent holds any of it.
+    /// Returns everything, bond included, to the seller. Only once no intent holds any of it.
+    /// The seller may close any time; after an offer's `expires` (a remittance nobody bought),
+    /// anyone may, so the refund does not depend on the sender coming back.
     pub fn close_offer(env: Env, offer_id: u64) {
         let mut o: Offer = load(&env, &Key::Offer(offer_id));
-        o.seller.require_auth();
+        if o.expires == 0 || env.ledger().timestamp() <= o.expires {
+            o.seller.require_auth();
+        }
         if o.locked > 0 {
             panic_with_error!(&env, Error::OfferBusy);
         }
         let all = o.available + o.bond;
         o.available = 0;
         o.bond = 0;
+        o.closed = true;
         save(&env, &Key::Offer(offer_id), &o);
         if all > 0 {
             token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &o.seller, &all);
@@ -746,6 +926,10 @@ impl Ramp {
     pub fn signal_intent(env: Env, caller: Address, recipient: Address, offer_id: u64, amount: i128, sep24_ref: Option<BytesN<32>>, onward: Option<Onward>) -> u64 {
         caller.require_auth();
         let mut o: Offer = load(&env, &Key::Offer(offer_id));
+        let now = env.ledger().timestamp();
+        if o.paused || o.closed || (o.expires != 0 && now > o.expires) {
+            panic_with_error!(&env, Error::Paused);
+        }
         if let Some(g) = &o.gate {
             if *g != caller {
                 g.require_auth();
@@ -764,8 +948,13 @@ impl Ramp {
         if amount > buyer_limit(&env, &c, &recipient) {
             panic_with_error!(&env, Error::OverLimit);
         }
+        let br: Reputation = env.storage().persistent().get(&Key::Buyer(recipient.clone())).unwrap_or_default();
+        if br.strikes >= MAX_STRIKES && now < br.strike_at + STRIKE_WINDOW {
+            panic_with_error!(&env, Error::Cooldown);
+        }
         // re-check at the moment the buyer commits: a stale price cannot be sold
-        check_band(&env, &c, &o.currency, o.price_e7);
+        let price = price_of(&env, &c, &o);
+        check_band(&env, &c, &o.currency, price);
         if let Some(w) = &onward {
             // fail now, not at release: the rail must exist and the currency must be priced
             if !env.storage().persistent().has(&Key::Provider(w.provider.clone())) {
@@ -776,12 +965,11 @@ impl Ramp {
             }
             fair_price_e7(&env, &c, &w.currency);
         }
-        let due = fiat_due(amount, o.price_e7, o.spec.fiat_decimals);
+        let due = fiat_due(amount, price, o.spec.fiat_decimals);
         o.available -= amount;
         o.locked += amount;
         save(&env, &Key::Offer(offer_id), &o);
 
-        let now = env.ledger().timestamp();
         let id = next_id(&env, Key::NextIntent);
         if let Some(r) = &sep24_ref {
             if env.storage().persistent().has(&Key::Ref(caller.clone(), r.clone())) {
@@ -808,10 +996,11 @@ impl Ramp {
         if i.disputed && env.ledger().timestamp() <= i.expires + DISPUTE_WINDOW {
             panic_with_error!(&env, Error::Disputed);
         }
-        if env.ledger().timestamp() <= i.expires {
+        let expired = env.ledger().timestamp() > i.expires;
+        if !expired {
             i.caller.require_auth();
         }
-        unwind(&env, intent_id, &i);
+        unwind(&env, intent_id, &i, expired);
     }
 
     /// The seller confirms the fiat arrived without a proof (e.g. the payment app's proof
@@ -833,8 +1022,13 @@ impl Ramp {
         if env.ledger().timestamp() > i.expires {
             panic_with_error!(&env, Error::IntentExpired);
         }
+        if i.disputed {
+            panic_with_error!(&env, Error::Disputed);
+        }
         i.disputed = true;
         save(&env, &Key::Intent(intent_id), &i);
+        let panel = draw_panel(&env, &cfg(&env), &i, &o);
+        save(&env, &Key::Panel(intent_id), &panel);
         set_ref(&env, &i, intent_id, RefState::Pending);
         IntentDisputed { intent_id, by }.publish(&env);
     }
@@ -865,13 +1059,15 @@ impl Ramp {
     pub fn vote(env: Env, arbiter: Address, intent_id: u64, to_buyer: bool) {
         arbiter.require_auth();
         let c = cfg(&env);
-        if !c.arbiters.contains(&arbiter) {
-            panic_with_error!(&env, Error::NotArbiter);
-        }
         let i: Intent = load(&env, &Key::Intent(intent_id));
         if !i.disputed {
             panic_with_error!(&env, Error::NotDisputed);
         }
+        let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(&env));
+        if !panel.contains(&arbiter) {
+            panic_with_error!(&env, Error::NotArbiter);
+        }
+        let k = c.arbiter_k.min(panel.len()).max(1);
         let key = Key::Votes(intent_id);
         let mut v: Votes = env.storage().persistent().get(&key).unwrap_or(Votes { buyer: Vec::new(&env), seller: Vec::new(&env) });
         if v.buyer.contains(&arbiter) || v.seller.contains(&arbiter) {
@@ -880,7 +1076,7 @@ impl Ramp {
         if to_buyer { v.buyer.push_back(arbiter.clone()) } else { v.seller.push_back(arbiter.clone()) }
         save(&env, &key, &v);
         VoteCast { intent_id, arbiter, to_buyer }.publish(&env);
-        if v.buyer.len() >= c.arbiter_k {
+        if v.buyer.len() >= k {
             let mut o: Offer = load(&env, &Key::Offer(i.offer_id));
             let slash = o.bond.min(i.amount * SLASH_BPS / 10_000);
             o.bond -= slash;
@@ -894,9 +1090,50 @@ impl Ramp {
                 token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &i.recipient, &slash);
                 BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(&env);
             }
-        } else if v.seller.len() >= c.arbiter_k {
-            unwind(&env, intent_id, &i);
+        } else if v.seller.len() >= k {
+            unwind(&env, intent_id, &i, true);
         }
+    }
+
+    // ---- juror pool ----
+
+    /// Stakes USDC to sit on dispute panels. Sellers who lost a dispute cannot join.
+    pub fn join_panel(env: Env, who: Address, stake: i128) {
+        who.require_auth();
+        let c = cfg(&env);
+        if c.juror_stake == 0 || stake < c.juror_stake {
+            panic_with_error!(&env, Error::StakeTooLow);
+        }
+        let rep: Reputation = env.storage().persistent().get(&Key::Rep(who.clone())).unwrap_or_default();
+        if rep.lost > 0 {
+            panic_with_error!(&env, Error::NotArbiter);
+        }
+        let jk = Key::Juror(who.clone());
+        if env.storage().persistent().has(&jk) {
+            panic_with_error!(&env, Error::JurorBusy);
+        }
+        token::Client::new(&env, &c.usdc).transfer(&who, &env.current_contract_address(), &stake);
+        save(&env, &jk, &Juror { stake, cases: 0 });
+        let mut pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
+        pool.push_back(who);
+        save(&env, &Key::Pool, &pool);
+    }
+
+    /// Takes the stake back, once the juror sits on no open dispute.
+    pub fn leave_panel(env: Env, who: Address) {
+        who.require_auth();
+        let jk = Key::Juror(who.clone());
+        let j: Juror = load(&env, &jk);
+        if j.cases > 0 {
+            panic_with_error!(&env, Error::JurorBusy);
+        }
+        env.storage().persistent().remove(&jk);
+        let mut pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env));
+        if let Some(k) = pool.first_index_of(&who) {
+            pool.remove(k);
+        }
+        save(&env, &Key::Pool, &pool);
+        token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &who, &j.stake);
     }
 
     /// Releases the intent's USDC to its recipient against a valid payment claim.
@@ -1016,6 +1253,25 @@ impl Ramp {
     /// Fiat (minor units) a buyer would pay for `amount` USDC from this offer.
     pub fn quote(env: Env, offer_id: u64, amount: i128) -> i128 {
         let o: Offer = load(&env, &Key::Offer(offer_id));
-        fiat_due(amount, o.price_e7, o.spec.fiat_decimals)
+        fiat_due(amount, price_of(&env, &cfg(&env), &o), o.spec.fiat_decimals)
+    }
+    /// Price per USDC right now (fixed, or oracle + premium).
+    pub fn offer_price(env: Env, offer_id: u64) -> i128 {
+        let o: Offer = load(&env, &Key::Offer(offer_id));
+        price_of(&env, &cfg(&env), &o)
+    }
+    /// Who sits on a dispute.
+    pub fn panel(env: Env, intent_id: u64) -> Vec<Address> {
+        env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(&env))
+    }
+    pub fn pool(env: Env) -> Vec<Address> {
+        env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(&env))
+    }
+    pub fn juror(env: Env, who: Address) -> Option<Juror> {
+        env.storage().persistent().get(&Key::Juror(who))
+    }
+    /// The cash-out offer a remittance intent became, for tracking it.
+    pub fn onward_offer(env: Env, intent_id: u64) -> Option<u64> {
+        env.storage().persistent().get(&Key::Onward(intent_id))
     }
 }

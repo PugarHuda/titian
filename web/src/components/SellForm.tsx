@@ -4,18 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
+import { connectWallet, signWith } from "@/lib/wallet";
 
 const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 const USDC = new Asset("USDC", USDC_ISSUER);
 
 type Order = { intentId: number; offerId: number; recipient: string; amount: string; fiatDue: string; currency: string; expires: number; disputed: boolean };
-type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number };
+type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number; premiumBps: number | null; paused: boolean; sold: number; expires: number };
 
-async function sign(xdr: string, address: string) {
-  const r = await (await import("@stellar/freighter-api")).signTransaction(xdr, { networkPassphrase: PASSPHRASE, address });
-  if (r.error) throw new Error(String(r.error));
-  return { signedTxXdr: r.signedTxXdr, signerAddress: r.signerAddress };
-}
+const sign = (xdr: string, address: string) => signWith(address, xdr);
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
@@ -37,6 +34,8 @@ export function SellForm() {
   const [minOrder, setMinOrder] = useState("1");
   const [maxOrder, setMaxOrder] = useState("");
   const [gated, setGated] = useState(true);
+  const [floating, setFloating] = useState(true);
+  const [premium, setPremium] = useState("1");
   const [policy, setPolicy] = useState({ anchor: "", bondBps: 0 });
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [notify, setNotify] = useState(false);
@@ -49,6 +48,7 @@ export function SellForm() {
   // selling earns a small premium; cashing out takes the oracle rate so it fills fast
   useEffect(() => {
     if (fair) setPrice((fair * (mode === "sell" ? 1.01 : 1)).toFixed(4));
+    setPremium(mode === "sell" ? "1" : "0");
   }, [fair, mode]);
 
   async function refresh(a = addr) {
@@ -87,10 +87,11 @@ export function SellForm() {
   }
 
   async function connect() {
-    const r = await (await import("@stellar/freighter-api")).requestAccess();
-    if (r.error) return setMsg({ ok: false, text: `Freighter: ${r.error}` });
-    setAddr(r.address);
-    refresh(r.address);
+    try {
+      const a = await connectWallet();
+      setAddr(a);
+      refresh(a);
+    } catch (e) { setMsg({ ok: false, text: `Wallet: ${(e as Error).message ?? e}` }); }
   }
 
   async function run(label: string, f: () => Promise<{ text: string; hash?: string }>) {
@@ -122,7 +123,7 @@ export function SellForm() {
       seller: addr,
       amount: BigInt(Math.round(Number(amount) * 1e7)),
       currency,
-      price_e7: BigInt(Math.round(Number(price) * 1e7)),
+      price_e7: floating ? 0n : BigInt(Math.round(Number(price) * 1e7)),
       provider: rail,
       payee_hash: Buffer.from(s.hash, "hex"),
       payee_box: Buffer.from(s.box, "hex"),
@@ -130,6 +131,7 @@ export function SellForm() {
         min_order: BigInt(Math.round((Number(minOrder) || 0) * 1e7)),
         max_order: BigInt(Math.round((Number(maxOrder) || 0) * 1e7)),
         gate: gated && policy.anchor ? policy.anchor : undefined,
+        premium_bps: floating ? Math.round(Number(premium) * 100) : undefined,
       },
     });
     const sent = await tx.signAndSend();
@@ -152,6 +154,12 @@ export function SellForm() {
     return { text: `Withdrew ${o.available} USDC from offer #${o.id}. The bond comes back when its open orders finish.`, hash: sent.sendTransactionResponse?.hash };
   });
 
+  const pause = (o: Mine) => run(`p${o.id}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.set_paused({ offer_id: BigInt(o.id), paused: !o.paused })).signAndSend();
+    return { text: o.paused ? `Offer #${o.id} takes orders again.` : `Offer #${o.id} is paused: no new orders until you resume it.`, hash: sent.sendTransactionResponse?.hash };
+  });
+
   const addNote = (o: Order) => run(`n${o.intentId}`, async () => {
     const c = await walletClient(addr, (x) => sign(x, addr));
     const sent = await (await c.add_evidence({ by: addr, intent_id: BigInt(o.intentId), note: Buffer.from(notes[o.intentId] ?? "", "utf8") })).signAndSend();
@@ -171,14 +179,18 @@ export function SellForm() {
     return { text: `Order #${o.intentId} is frozen for the dispute panel.`, hash: sent.sendTransactionResponse?.hash };
   });
 
-  const delta = fair && Number(price) ? ((Number(price) - fair) / fair) * 100 : null;
+  const effective = floating ? (fair ?? 0) * (1 + (Number(premium) || 0) / 100) : Number(price);
+  const delta = fair && effective ? ((effective - fair) / fair) * 100 : null;
+  // a seller with 10 sales and no lost dispute posts half the bond (the contract decides)
+  const trusted = !!mine[0] && mine[0].fills >= 10 && mine[0].lost === 0;
+  const bondBps = trusted ? policy.bondBps / 2 : policy.bondBps;
 
   if (!addr) {
     return (
       <div className="panel centered">
         <h2>Connect your wallet</h2>
-        <p className="sub">Listing USDC needs a wallet that can sign: install Freighter and switch it to testnet.</p>
-        <button className="btn light wide" onClick={connect}>Connect Freighter</button>
+        <p className="sub">Listing USDC needs a wallet that can sign on testnet: Freighter, xBull, Lobstr, Albedo, Hana and others work.</p>
+        <button className="btn light wide" onClick={connect}>Connect a wallet</button>
         {msg && <p className="err" role="alert">{msg.text}</p>}
       </div>
     );
@@ -211,11 +223,25 @@ export function SellForm() {
           <input id="amt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="price">Price ({currency} per USDC)</label>
-          <input id="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <div className="mode" role="group" aria-label="How the price is set">
+            <button type="button" aria-pressed={floating} onClick={() => setFloating(true)}>Follow the oracle</button>
+            <button type="button" aria-pressed={!floating} onClick={() => setFloating(false)}>Fixed price</button>
+          </div>
+          {floating ? (
+            <>
+              <label htmlFor="price" className="mt">Premium over the oracle rate, %</label>
+              <input id="price" inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} />
+            </>
+          ) : (
+            <>
+              <label htmlFor="price" className="mt">Price ({currency} per USDC)</label>
+              <input id="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+            </>
+          )}
           <span className="hint">
-            {fair ? `Oracle rate ${fair.toFixed(4)}.${delta !== null ? ` You are ${Math.abs(delta).toFixed(1)}% ${delta >= 0 ? "above" : "below"} it; the limit is 3%.` : ""}` : "Loading the oracle rate…"}
-            {Number(amount) > 0 && Number(price) > 0 ? ` You receive ${(Number(amount) * Number(price)).toFixed(2)} ${currency} in total.` : ""}
+            {fair ? `Oracle rate ${fair.toFixed(4)}, so ${effective.toFixed(4)} now.${delta !== null ? ` You are ${Math.abs(delta).toFixed(1)}% ${delta >= 0 ? "above" : "below"} it; the limit is 3%.` : ""}` : "Loading the oracle rate…"}
+            {floating ? " Your price moves with the rate, so the offer never goes stale." : " If the rate moves more than 3% away, buyers cannot order until you reprice."}
+            {Number(amount) > 0 && effective > 0 ? ` About ${(Number(amount) * effective).toFixed(2)} ${currency} in total.` : ""}
           </span>
         </div>
         <div className="field">
@@ -242,8 +268,8 @@ export function SellForm() {
           Only buyers screened by Titian (it co-signs each order and rate-limits accounts). Off: anyone can reserve directly on-chain.
         </label>
         <p className="hint">
-          You also lock a bond of {((Number(amount) || 0) * policy.bondBps / 10_000).toFixed(2)} USDC ({policy.bondBps / 100}%). It comes back when you close the
-          offer, minus 10% of any order the dispute panel rules you withheld.
+          You also lock a bond of {((Number(amount) || 0) * bondBps / 10_000).toFixed(2)} USDC ({bondBps / 100}%{trusted ? ", half rate for your record" : ""}). It comes back when you close the
+          offer, minus 10% of any order the dispute panel rules you withheld. Sellers with 10 sales and no lost dispute post half.
         </p>
         <button className="btn light wide mt" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
           {busy === "offer" ? "Locking USDC…" : mode === "sell" ? `Lock ${amount} USDC and list it` : `Cash out ${amount} USDC`}
@@ -298,7 +324,22 @@ export function SellForm() {
           {mine.map((o) => (
             <div key={o.id} className="order">
               <div className="top-line">
-                <span>#{o.id}: {o.available} USDC at {o.price.toFixed(4)} {o.currency}{o.locked ? `, ${o.locked} in orders` : ""}{o.bond ? `, bond ${o.bond}` : ""}</span>
+                <span>
+                  #{o.id}: {o.available} USDC at {o.price.toFixed(4)} {o.currency}
+                  {o.premiumBps !== null ? ` (oracle ${o.premiumBps >= 0 ? "+" : ""}${o.premiumBps / 100}%)` : ""}
+                  {o.locked ? `, ${o.locked} in orders` : ""}{o.bond ? `, bond ${o.bond}` : ""}{o.sold ? `, ${o.sold} sold` : ""}
+                </span>
+                {o.paused && <span className="tag">paused</span>}
+              </div>
+              {o.expires > 0 && (
+                <span className="hint" style={{ fontSize: "0.8rem", color: "#9ba19f" }}>
+                  A remittance: if nobody buys it by {new Date(o.expires * 1000).toUTCString()}, anyone can refund it to you. <a href={`/r/offer/${o.id}`}>Track it</a>
+                </span>
+              )}
+              <div className="actions">
+                <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy} onClick={() => pause(o)}>
+                  {busy === `p${o.id}` ? "Saving…" : o.paused ? "Resume orders" : "Pause (I am away)"}
+                </button>
                 <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy || (o.available === 0 && o.locked > 0)} onClick={() => withdraw(o)}>
                   {busy === `w${o.id}` ? "Withdrawing…" : o.locked === 0 ? "Close, take all back" : "Withdraw free USDC"}
                 </button>
@@ -318,6 +359,7 @@ export function SellForm() {
 function friendly(e: unknown) {
   const m = String((e as Error)?.message ?? e);
   if (m.includes("#3)")) return "That price is more than 3% away from the oracle rate. Move it closer.";
+  if (m.includes("#33)")) return "The stake is below the pool's minimum.";
   if (m.includes("#2)")) return "Check the amounts: the largest order must be at least the smallest.";
   if (m.includes("#4)")) return "The oracle has no rate for that currency on testnet.";
   if (/balance|underfunded|#10\)/i.test(m)) return "Not enough USDC in this wallet.";

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LangSwitch } from "@/components/Lang";
 import { Michroma, Outfit } from "next/font/google";
 import { CONTRACT_ID, EXPERT } from "@/lib/config";
 import "./globals.css";
@@ -31,11 +32,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             titian
           </Link>
           <nav aria-label="Main">
-            <Link href="/sell" className="dot">Sell or cash out</Link>
-            <Link href="/wallets" className="dot">Use from a wallet</Link>
-            <Link href="/disputes" className="dot">Disputes</Link>
-            <Link href="/receipts" className="dot">Receipts</Link>
-            <Link href="/#buy" className="btn">Buy USDC</Link>
+            <Link href="/sell" className="dot" data-i18n="sell">Sell or cash out</Link>
+            <Link href="/wallets" className="dot" data-i18n="wallets">Use from a wallet</Link>
+            <Link href="/disputes" className="dot" data-i18n="disputes">Disputes</Link>
+            <Link href="/receipts" className="dot" data-i18n="receipts">Receipts</Link>
+            <Link href="/stats" className="dot" data-i18n="stats">Numbers</Link>
+            <Link href="/#buy" className="btn" data-i18n="buy">Buy USDC</Link>
+            <LangSwitch />
           </nav>
         </header>
         <main>{children}</main>

@@ -56,9 +56,13 @@ await (await anchor.dispute({ by: anchorPub, intent_id: i3 })).signAndSend();
 await (await anchor.add_evidence({ by: anchorPub, intent_id: i3, note: Buffer.from("paid 9.44 EUR at 10:02, bank ref 5521") })).signAndSend();
 console.log(`intent ${i3} disputed, evidence notes:`, (await anchor.evidence({ intent_id: i3 })).result.length);
 const before = Number((await anchor.offer({ offer_id: BigInt(offer.id) })).result.bond) / 1e7;
-for (const k of ["ADMIN_SECRET", "ARB1_SECRET"]) {
-  const arb = await keyClient(process.env[k]!);
-  const r = await (await arb.vote({ arbiter: Keypair.fromSecret(process.env[k]!).publicKey(), intent_id: i3, to_buyer: true })).signAndSend();
+// the panel was drawn at random from the staked pool; vote with the first two members we hold keys for
+const panel: string[] = (await anchor.panel({ intent_id: i3 })).result;
+const held = Object.keys(process.env).filter((k) => k.endsWith("_SECRET")).map((k) => ({ k, kp: Keypair.fromSecret(process.env[k]!) }));
+console.log("panel drawn:", panel.map((m) => held.find((h) => h.kp.publicKey() === m)?.k ?? m).join(", "));
+for (const { k, kp } of held.filter((h) => panel.includes(h.kp.publicKey())).slice(0, 2)) {
+  const arb = await keyClient(kp.secret());
+  const r = await (await arb.vote({ arbiter: kp.publicKey(), intent_id: i3, to_buyer: true })).signAndSend();
   console.log(`vote by ${k}:`, r.sendTransactionResponse?.hash);
 }
 const after = Number((await anchor.offer({ offer_id: BigInt(offer.id) })).result.bond) / 1e7;

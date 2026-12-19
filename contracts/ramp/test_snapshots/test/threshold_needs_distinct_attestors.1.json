@@ -303,6 +303,12 @@
                       "val": {
                         "i128": "0"
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "premium_bps"
+                      },
+                      "val": "void"
                     }
                   ]
                 }
@@ -589,6 +595,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "strike_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "strikes"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "volume"
                     },
                     "val": {
@@ -641,10 +663,26 @@
                   },
                   {
                     "key": {
+                      "symbol": "closed"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "currency"
                     },
                     "val": {
                       "symbol": "EUR"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "expires"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -679,6 +717,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "paused"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "payee_box"
                     },
                     "val": {
@@ -692,6 +738,12 @@
                     "val": {
                       "bytes": "f4f22910cf1fd7cb7a1a82f76bde6a102c86d0f09fdf0aa3581f8be2d7696b07"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "premium_bps"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -715,6 +767,14 @@
                     },
                     "val": {
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "sold"
+                    },
+                    "val": {
+                      "i128": "100000000"
                     }
                   },
                   {
@@ -1070,6 +1130,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "strike_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "strikes"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "volume"
                     },
                     "val": {
@@ -1210,6 +1286,14 @@
                             },
                             "val": {
                               "u64": "3600"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "juror_stake"
+                            },
+                            "val": {
+                              "i128": "100000000"
                             }
                           },
                           {

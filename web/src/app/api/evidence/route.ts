@@ -9,10 +9,11 @@ export async function GET(req: Request) {
   const id = BigInt(new URL(req.url).searchParams.get("intent") ?? "-1");
   if (id < 0n) return fail("pass intent=N");
   const c = await readClient();
-  const [ev, v] = await Promise.all([c.evidence({ intent_id: id }), c.votes({ intent_id: id })]);
+  const [ev, v, p] = await Promise.all([c.evidence({ intent_id: id }), c.votes({ intent_id: id }), c.panel({ intent_id: id })]);
   return json({
     evidence: ev.result.map((e: { by: string; note: Buffer; at: bigint }) => ({ by: e.by, note: Buffer.from(e.note).toString("utf8"), at: Number(e.at) })),
     votes: { buyer: v.result.buyer, seller: v.result.seller },
+    panel: p.result,
   });
 }
 

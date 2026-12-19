@@ -121,6 +121,14 @@
                           },
                           {
                             "key": {
+                              "symbol": "juror_stake"
+                            },
+                            "val": {
+                              "i128": "100000000"
+                            }
+                          },
+                          {
+                            "key": {
                               "symbol": "max_limit"
                             },
                             "val": {

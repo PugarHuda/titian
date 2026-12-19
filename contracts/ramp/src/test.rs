@@ -171,7 +171,7 @@ fn offer(t: &T) -> u64 {
 }
 
 fn open_terms() -> Terms {
-    Terms { min_order: 0, max_order: 0, gate: None }
+    Terms { min_order: 0, max_order: 0, gate: None, premium_bps: None }
 }
 
 fn offer_on(t: &T, rail: &str) -> u64 {
@@ -594,7 +594,7 @@ fn parties_can_attach_evidence() {
 fn offer_rules_size_and_gate() {
     let t = setup();
     let gate = Address::generate(&t.env);
-    let terms = Terms { min_order: 5 * USDC_UNIT, max_order: 20 * USDC_UNIT, gate: Some(gate.clone()) };
+    let terms = Terms { min_order: 5 * USDC_UNIT, max_order: 20 * USDC_UNIT, gate: Some(gate.clone()), premium_bps: None };
     let sealed = Bytes::from_slice(&t.env, b"x");
     let o = t.ramp.create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &terms);
     for a in [USDC_UNIT, 21 * USDC_UNIT] {
@@ -604,7 +604,7 @@ fn offer_rules_size_and_gate() {
     t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(5 * USDC_UNIT), &None, &None);
     // the gate had to co-sign
     assert!(t.env.auths().iter().any(|(a, _)| *a == gate));
-    let bad = Terms { min_order: 10, max_order: 5, gate: None };
+    let bad = Terms { min_order: 10, max_order: 5, gate: None, premium_bps: None };
     let r = t.ramp.try_create_offer(&t.seller, &USDC_UNIT, &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &bad);
     assert_eq!(r.unwrap_err().unwrap().get_code(), Error::BadAmount as u32);
 }
@@ -629,8 +629,17 @@ fn remittance_becomes_a_cash_out_offer() {
     assert_eq!(t.usdc.balance(&family), 0);
     let cash = t.ramp.offer(&1);
     assert_eq!((cash.seller.clone(), cash.currency, cash.price_e7, cash.available, cash.bond), (family.clone(), symbol_short!("GBP"), 8_000_000, net(10 * USDC_UNIT), 0));
+    // it floats at the oracle rate, and the sender can track it from their order
+    assert_eq!((cash.premium_bps, t.ramp.onward_offer(&i)), (Some(0), Some(1)));
+    assert_eq!(t.ramp.offer(&o).sold, 10 * USDC_UNIT);
+    // nobody bought it in two days: anyone may refund it to the sender, no signature needed
+    t.env.ledger().set_timestamp(created + 2 * 86_400 + 1);
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &1, &USDC_UNIT, &None, &None);
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::Paused as u32);
     t.ramp.close_offer(&1);
+    assert!(t.env.auths().is_empty());
     assert_eq!(t.usdc.balance(&family), net(10 * USDC_UNIT));
+    assert!(t.ramp.offer(&1).closed);
 }
 
 #[test]
@@ -651,13 +660,116 @@ fn seller_stats_track_release_time() {
     assert_eq!((r.fills, r.secs, r.lost), (1, 120, 0));
 }
 
+#[test]
+fn buyers_who_never_pay_cool_down() {
+    let t = setup();
+    let o = offer(&t);
+    // cancelling your own order in time is free
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    t.ramp.cancel_intent(&i);
+    assert_eq!(t.ramp.buyer_stats(&t.buyer).strikes, 0);
+    // letting three expire is not
+    for _ in 0..3 {
+        let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+        t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 3_601);
+        t.ramp.cancel_intent(&i);
+    }
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::Cooldown as u32);
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 86_400);
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+}
+
+#[test]
+fn floating_price_follows_the_oracle() {
+    let t = setup();
+    let sealed = Bytes::from_slice(&t.env, b"s");
+    let terms = |p: i32| Terms { min_order: 0, max_order: 0, gate: None, premium_bps: Some(p) };
+    // a premium outside the 3% band is refused
+    let r = t.ramp.try_create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &0, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &terms(400));
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::PriceOutOfBand as u32);
+    let o = t.ramp.create_offer(&t.seller, &(100 * USDC_UNIT), &symbol_short!("EUR"), &0, &symbol_short!("wise"), &payee_hash(&t.env, "p"), &sealed, &terms(100));
+    let fair = t.ramp.fair_price(&symbol_short!("EUR"));
+    assert_eq!(t.ramp.offer_price(&o), fair * 10_100 / 10_000);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    assert_eq!(t.ramp.intent(&i).fiat_due, t.ramp.quote(&o, &(10 * USDC_UNIT)));
+    t.ramp.set_price(&o, &PRICE);
+    assert_eq!((t.ramp.offer_price(&o), t.ramp.offer(&o).premium_bps), (PRICE, None));
+}
+
+#[test]
+fn paused_offers_take_no_orders() {
+    let t = setup();
+    let o = offer(&t);
+    t.ramp.set_paused(&o, &true);
+    let r = t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+    assert_eq!(r.unwrap_err().unwrap().get_code(), Error::Paused as u32);
+    t.ramp.set_paused(&o, &false);
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+}
+
+#[test]
+fn staked_jurors_are_drawn_for_disputes() {
+    let t = setup();
+    let sac = StellarAssetClient::new(&t.env, &t.usdc.address);
+    let jurors: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&t.env)).collect();
+    for j in &jurors {
+        sac.mint(j, &(10 * USDC_UNIT));
+    }
+    assert_eq!(t.ramp.try_join_panel(&jurors[0], &(5 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::StakeTooLow as u32);
+    for j in &jurors {
+        t.ramp.join_panel(j, &(10 * USDC_UNIT));
+    }
+    t.ramp.join_panel(&t.seller, &(10 * USDC_UNIT));
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, t.admin.clone()], &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    let panel = t.ramp.panel(&i);
+    // three staked jurors, never the seller in the dispute, not the admin while the pool suffices
+    assert_eq!(panel.len(), 3);
+    assert!(!panel.contains(&t.seller) && !panel.contains(&t.admin));
+    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+    // a juror on an open case cannot take the stake and run
+    let j0 = panel.get(0).unwrap();
+    assert_eq!(t.ramp.try_leave_panel(&j0).unwrap_err().unwrap().get_code(), Error::JurorBusy as u32);
+    t.ramp.vote(&j0, &i, &true);
+    t.ramp.vote(&panel.get(1).unwrap(), &i, &true);
+    assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT) + USDC_UNIT);
+    t.ramp.leave_panel(&j0);
+    assert_eq!(t.usdc.balance(&j0), 10 * USDC_UNIT);
+    assert!(!t.ramp.pool().contains(&j0));
+    // the seller lost: no more panel seats for them once they leave
+    t.ramp.leave_panel(&t.seller);
+    sac.mint(&t.seller, &(10 * USDC_UNIT));
+    assert_eq!(t.ramp.try_join_panel(&t.seller, &(10 * USDC_UNIT)).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+}
+
+#[test]
+fn trusted_sellers_post_half_the_bond() {
+    let t = setup();
+    let o = offer(&t);
+    assert_eq!(t.ramp.offer(&o).bond, 5 * USDC_UNIT);
+    for _ in 0..10 {
+        let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &USDC_UNIT, &None, &None);
+        t.ramp.seller_release(&i);
+    }
+    let o2 = offer(&t);
+    assert_eq!(t.ramp.offer(&o2).bond, 5 * USDC_UNIT / 2);
+}
+
 /// Random sequences of every state-changing call. After each step the contract must hold
-/// exactly what its offers account for: available + locked + bond, summed over all offers.
+/// exactly what its offers and jurors account for: available + locked + bond over all offers,
+/// plus every juror's stake.
 #[test]
 fn escrow_always_backs_every_offer() {
     let t = setup();
     StellarAssetClient::new(&t.env, &t.usdc.address).mint(&t.seller, &(100_000 * USDC_UNIT));
     let buyers: std::vec::Vec<Address> = (0..10).map(|_| Address::generate(&t.env)).collect();
+    let jurors: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&t.env)).collect();
+    for j in &jurors {
+        StellarAssetClient::new(&t.env, &t.usdc.address).mint(j, &(1_000 * USDC_UNIT));
+    }
     let sealed = Bytes::from_slice(&t.env, b"s");
     let mut rng = Lcg(2026);
     let mut open: std::vec::Vec<u64> = std::vec::Vec::new();
@@ -701,7 +813,12 @@ fn escrow_always_backs_every_offer() {
             }
             6 if !open.is_empty() => {
                 let to_buyer = rng.next() % 2 == 0;
-                let _ = t.ramp.try_vote(&t.admin, &open[pick(&mut rng, open.len())], &to_buyer);
+                let i = open[pick(&mut rng, open.len())];
+                let panel = t.ramp.panel(&i);
+                if !panel.is_empty() {
+                    let m = panel.get(pick(&mut rng, panel.len() as usize) as u32).unwrap();
+                    let _ = t.ramp.try_vote(&m, &i, &to_buyer);
+                }
             }
             7 => {
                 t.env.ledger().set_timestamp(t.env.ledger().timestamp() + rng.next() % 5_000);
@@ -716,6 +833,13 @@ fn escrow_always_backs_every_offer() {
             }
             9 if offers > 0 => {
                 let _ = t.ramp.try_close_offer(&(rng.next() % offers));
+                // jurors come and go too
+                let j = &jurors[pick(&mut rng, jurors.len())];
+                if t.ramp.juror(j).is_some() {
+                    let _ = t.ramp.try_leave_panel(j);
+                } else {
+                    let _ = t.ramp.try_join_panel(j, &(10 * USDC_UNIT));
+                }
             }
             _ => {}
         }
@@ -725,6 +849,9 @@ fn escrow_always_backs_every_offer() {
             let of = t.ramp.offer(&o);
             assert!(of.available >= 0 && of.locked >= 0 && of.bond >= 0);
             held += of.available + of.locked + of.bond;
+        }
+        for j in t.ramp.pool().iter() {
+            held += t.ramp.juror(&j).unwrap().stake;
         }
         assert_eq!(t.usdc.balance(&t.ramp.address), held);
     }

@@ -12,7 +12,8 @@ export async function GET(req: Request) {
   const seller = new URL(req.url).searchParams.get("seller");
   const [all, c] = await Promise.all([listOffers(!!seller), readClient()]);
   const offers = seller ? all.filter((o) => o.seller === seller) : all;
-  const cfg = (await c.config()).result;
+  const [cfgR, poolR] = await Promise.all([c.config(), c.pool()]);
+  const cfg = cfgR.result;
   const currencies = [...new Set(offers.map((o) => o.currency))];
   const fair = Object.fromEntries(
     await Promise.all(currencies.map(async (cur) => [cur, Number((await c.fair_price({ currency: cur })).result) / 1e7])),
@@ -25,6 +26,8 @@ export async function GET(req: Request) {
     bondBps: Number(cfg.bond_bps),
     arbiters: cfg.arbiters,
     arbiterK: Number(cfg.arbiter_k),
+    pool: poolR.result,
+    jurorStake: Number(cfg.juror_stake) / 1e7,
     anchor: anchorKeypair().publicKey(),
     offers: offers.map((o) => ({
       id: o.id,
@@ -40,6 +43,10 @@ export async function GET(req: Request) {
       min: Number(o.min_order) / 1e7,
       max: Number(o.max_order) / 1e7,
       gated: !!o.gate,
+      premiumBps: o.premium_bps ?? null,
+      paused: o.paused,
+      sold: Number(o.sold) / 1e7,
+      expires: Number(o.expires),
       fills: reps[o.seller]?.fills ?? 0,
       volume: Number(reps[o.seller]?.volume ?? 0) / 1e7,
       // average minutes from reservation to release, and disputes the panel ruled against them

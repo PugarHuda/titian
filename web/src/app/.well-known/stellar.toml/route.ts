@@ -11,6 +11,7 @@ WEB_AUTH_ENDPOINT = "${o}/auth"
 TRANSFER_SERVER_SEP0024 = "${o}/sep24"
 ANCHOR_QUOTE_SERVER = "${o}/sep38"
 KYC_SERVER = "${o}/kyc"
+DIRECT_PAYMENT_SERVER = "${o}/sep31"
 
 [DOCUMENTATION]
 ORG_NAME = "Titian"

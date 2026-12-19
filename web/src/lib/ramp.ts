@@ -32,6 +32,7 @@ export type Offer = {
   id: number;
   seller: string;
   currency: string;
+  /** Price per USDC right now: the fixed price, or oracle + premium for a floating offer. */
   price_e7: bigint;
   provider: string;
   payee_hash: Buffer;
@@ -42,17 +43,28 @@ export type Offer = {
   min_order: bigint;
   max_order: bigint;
   gate?: string | null;
+  premium_bps?: number | null;
+  paused: boolean;
+  expires: bigint;
+  sold: bigint;
+  closed: boolean;
 };
 
-/** Offers with USDC for sale; with `all`, also those holding only open orders or a bond. */
+/** Offers buyers can order from; with `all`, every offer that still holds anything, paused included. */
 export async function listOffers(all = false): Promise<Offer[]> {
   const c = await readClient();
   const n = Number((await c.offer_count()).result);
-  const out = await Promise.all(
-    Array.from({ length: n }, async (_, id) => {
-      const o = (await c.offer({ offer_id: BigInt(id) })).result;
-      return { id, ...o } as Offer;
-    }),
+  const out: Offer[] = await Promise.all(
+    Array.from({ length: n }, async (_, id) => ({ id, ...(await c.offer({ offer_id: BigInt(id) })).result }) as Offer),
   );
-  return out.filter((o) => o.available > 0n || (all && (o.locked > 0n || o.bond > 0n)));
+  // floating offers: same formula as the contract, one oracle read per currency
+  const fair = new Map<string, bigint>();
+  for (const o of out) {
+    if (o.premium_bps == null || o.closed) continue;
+    if (!fair.has(o.currency)) fair.set(o.currency, (await c.fair_price({ currency: o.currency })).result);
+    o.price_e7 = (fair.get(o.currency)! * BigInt(10_000 + o.premium_bps)) / 10_000n;
+  }
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const open = (o: Offer) => !o.paused && !o.closed && (o.expires === 0n || now <= o.expires);
+  return out.filter((o) => (all ? o.available > 0n || o.locked > 0n || o.bond > 0n : o.available > 0n && open(o)));
 }

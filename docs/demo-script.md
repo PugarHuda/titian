@@ -1,6 +1,6 @@
 # Demo video script (about 3 minutes)
 
-Record at 1440×900, browser zoom 100%, Freighter on testnet with the panel account (ADMIN) imported.
+Record at 1440×900, browser zoom 100%, a testnet wallet (Freighter or any the wallet kit lists) with a juror key from `.secrets.env` imported.
 Have a terminal open in `titian/web` for the last shot.
 
 ## 0:00 – 0:20  The problem
@@ -35,7 +35,7 @@ Have a terminal open in `titian/web` for the last shot.
 
 1. On that BRL order press **I paid but the proof fails**. Add a note: *Paid by Pix at 10:15, end-to-end id E1234*.
 2. Open **/disputes**: the order, the note, *Votes: 0 / 0 (2 of 3 decide)*.
-3. Vote **Pay the buyer** with Freighter. In the terminal: `node scripts/vote.ts <order> buyer ARB1_SECRET`.
+3. `/disputes` lists the three jurors drawn for the order. Vote **Pay the buyer** in the wallet, or in the terminal: `node scripts/vote.ts <order> buyer 2` (votes with the next two drawn jurors whose keys are in `.secrets.env`).
 4. Refresh: the order is gone. Open **/receipts**: the two votes, the release, and *seller lost … of bond*.
 
 > "Disputes go to a 2-of-3 panel that can only pick buyer or seller. A seller who loses pays 10% of the order
@@ -46,14 +46,14 @@ Have a terminal open in `titian/web` for the last shot.
 **Screen:** https://demo-wallet.stellar.org with asset `USDC` / `titian-six.vercel.app`, or the README screenshot of
 the completed deposit. Optionally run `node scripts/sep24-wallet.ts https://titian-six.vercel.app`.
 
-> "To any Stellar wallet Titian is a normal SEP-24 anchor: SEP-1, 10, 12, 24 and 38, with no database. Every
+> "To any Stellar wallet Titian is a normal SEP-24 anchor: SEP-1, 10, 12, 24, 31 and 38, with no database. Every
 > deposit's status lives in the contract."
 
 ## 2:50 – 3:00  Close
 
 **Screen:** README "Safety nets" table.
 
-> "28 contract tests, including a 600-step fuzz test showing the escrow always holds every seller's USDC and bond.
+> "33 contract tests, including a 600-step fuzz test showing the escrow always holds every seller's USDC, bond and juror stake. /stats checks the same thing live.
 > Titian: a footbridge between your bank and Stellar."
 
 ## Before recording

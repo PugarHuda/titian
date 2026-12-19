@@ -1,0 +1,141 @@
+// SEP-31 receiving anchor, with no database. A sending anchor pays Titian USDC; Titian lists it
+// as a cash-out offer whose payee is the receiver's bank account, and the first local buyer
+// pays the receiver and proves it to the escrow. The same P2P leg a remittance uses.
+//
+// State lives on Stellar: the transaction id is an HMAC-tagged token carrying the amount,
+// corridor and sealed receiver; the incoming payment is found by its memo (sha256 of the id);
+// and once the offer exists, a data entry on the anchor account maps the id to the offer.
+import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { anchorKeypair } from "./anchor";
+import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
+import { keyClient, readClient } from "./ramp";
+import { sealPayee } from "./seal";
+import { secretFor } from "./secrets";
+
+/** Payout corridors: any currency the Reflector forex feed prices. */
+export const CORRIDORS: Record<string, string> = {
+  BRL: "Pix key, as pix:name@bank", MXN: "CLABE", ARS: "CBU or alias", EUR: "IBAN", GBP: "sort code and account number",
+  CHF: "IBAN", CAD: "Interac e-mail", THB: "PromptPay id",
+};
+export const receiverType = (cur: string) => `sep31-receiver-${cur.toLowerCase()}`;
+
+const b64u = (b: Buffer) => b.toString("base64url");
+
+/** SEP-12 receiver id: the corridor and account, sealed so only this anchor can read them. */
+export function receiverId(currency: string, account: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", secretFor("SEAL"), iv);
+  const ct = Buffer.concat([c.update(JSON.stringify({ currency, account }), "utf8"), c.final()]);
+  return "r_" + b64u(Buffer.concat([iv, c.getAuthTag(), ct]));
+}
+
+export function openReceiver(id: string): { currency: string; account: string } | null {
+  try {
+    const b = Buffer.from(id.slice(2), "base64url");
+    const d = createDecipheriv("aes-256-gcm", secretFor("SEAL"), b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+type Payload = { amount: string; receiver: string; sender: string; at: number };
+
+export function newTransactionId(p: Payload): string {
+  const body = b64u(Buffer.from(JSON.stringify(p)));
+  return `${body}.${b64u(createHmac("sha256", secretFor("MAC")).update(body).digest().subarray(0, 16))}`;
+}
+
+export function readTransactionId(id: string): Payload | null {
+  const [body, tag] = id.split(".");
+  if (!body || !tag || b64u(createHmac("sha256", secretFor("MAC")).update(body).digest().subarray(0, 16)) !== tag) return null;
+  return JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+}
+
+export const memoOf = (id: string) => createHash("sha256").update(id).digest();
+const dataKey = (id: string) => `s31:${memoOf(id).toString("hex").slice(0, 40)}`;
+const USDC = new Asset("USDC", USDC_ISSUER);
+
+/** Has the sender's USDC arrived with this transaction's memo? */
+async function paid(id: string, amount: string): Promise<boolean> {
+  const h = new Horizon.Server(HORIZON_URL);
+  const me = anchorKeypair().publicKey();
+  const memo = memoOf(id).toString("base64");
+  const txs = await h.transactions().forAccount(me).order("desc").limit(200).call();
+  for (const t of txs.records.filter((t) => t.memo_type === "hash" && t.memo === memo)) {
+    const ops = await t.operations();
+    if (ops.records.some((o) => o.type === "payment" && o.to === me && o.asset_code === "USDC" && o.asset_issuer === USDC_ISSUER && Number(o.amount) >= Number(amount))) return true;
+  }
+  return false;
+}
+
+const inFlight = new Map<string, Promise<number | null>>();
+
+/** The offer this transaction became, creating it once the payment has arrived. */
+export function offerFor(id: string, p: Payload): Promise<number | null> {
+  // ponytail: per-instance lock; two server instances could both list one payment in the
+  // seconds before the data entry lands. A contract-side nullifier would close that.
+  if (!inFlight.has(id)) inFlight.set(id, list(id, p).finally(() => inFlight.delete(id)));
+  return inFlight.get(id)!;
+}
+
+async function list(id: string, p: Payload): Promise<number | null> {
+  const h = new Horizon.Server(HORIZON_URL);
+  const kp = anchorKeypair();
+  const acct = await h.loadAccount(kp.publicKey());
+  const entry = (acct.data_attr as Record<string, string>)[dataKey(id)];
+  if (entry) return Number(Buffer.from(entry, "base64").toString("utf8"));
+  if (!(await paid(id, p.amount))) return null;
+  const r = openReceiver(p.receiver)!;
+  const { hash, box } = sealPayee(r.account);
+  const c = await keyClient(kp.secret());
+  const sent = await (
+    await c.create_offer({
+      seller: kp.publicKey(), amount: BigInt(Math.round(Number(p.amount) * 1e7)), currency: r.currency, price_e7: 0n, provider: "demo",
+      payee_hash: hash, payee_box: box,
+      // at the oracle rate, screened buyers only, like the remittance leg
+      terms: { min_order: 0n, max_order: 0n, gate: kp.publicKey(), premium_bps: 0 },
+    })
+  ).signAndSend();
+  const offerId = Number(sent.result);
+  const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+    .addOperation(Operation.manageData({ name: dataKey(id), value: String(offerId) }))
+    .setTimeout(60)
+    .build();
+  tx.sign(kp);
+  await h.submitTransaction(tx);
+  return offerId;
+}
+
+/** SEP-31 transaction object, read from the chain. */
+export async function sep31Transaction(id: string, p: Payload, origin: string) {
+  const r = openReceiver(p.receiver);
+  const offerId = await offerFor(id, p);
+  const base = {
+    id,
+    amount_in: p.amount,
+    amount_in_asset: `stellar:USDC:${USDC_ISSUER}`,
+    amount_fee: "0",
+    stellar_account_id: anchorKeypair().publicKey(),
+    stellar_memo_type: "hash",
+    stellar_memo: memoOf(id).toString("base64"),
+    started_at: new Date(p.at * 1000).toISOString(),
+  };
+  if (offerId === null) return { ...base, status: "pending_sender", message: "Waiting for the USDC payment with this memo." };
+  const c = await readClient();
+  const o = (await c.offer({ offer_id: BigInt(offerId) })).result;
+  const price = Number((await c.offer_price({ offer_id: BigInt(offerId) })).result) / 1e7;
+  const status = o.sold > 0n && o.available === 0n && o.locked === 0n ? "completed" : o.closed && o.sold === 0n ? "refunded" : "pending_receiver";
+  return {
+    ...base,
+    status,
+    amount_out: (Number(p.amount) * price).toFixed(2),
+    amount_out_asset: `iso4217:${r?.currency}`,
+    more_info_url: `${origin}/r/o${offerId}`,
+    message: status === "completed"
+      ? `Paid out: a local buyer paid the receiver and proved it on-chain (offer #${offerId}).`
+      : `Listed as cash-out offer #${offerId}; the first ${r?.currency} buyer pays the receiver directly.`,
+  };
+}

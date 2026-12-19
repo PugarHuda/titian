@@ -74,17 +74,20 @@ if (!(await horizon.loadAccount(adminPub)).balances.some((x) => x.asset_code ===
   console.log("admin USDC trustline added");
 }
 
+// EUR floats at oracle +1% (never stale); BRL is a fixed price 1.5% over today's rate
 const sellers = [
-  { secret: env.SELLER_EUR_SECRET, currency: "EUR", payee: "DE89-3704-0044-0532-0130-00", premium: 1.01 },
-  { secret: env.SELLER_BRL_SECRET, currency: "BRL", payee: "pix:loja-da-ana@titian.demo", premium: 1.015 },
+  { secret: env.SELLER_EUR_SECRET, currency: "EUR", payee: "DE89-3704-0044-0532-0130-00", premium: 1.01, float: 100 },
+  { secret: env.SELLER_BRL_SECRET, currency: "BRL", payee: "pix:loja-da-ana@titian.demo", premium: 1.015, float: null },
 ];
 for (const s of sellers) {
   const pub = Keypair.fromSecret(s.secret).publicKey();
   const acct = await horizon.loadAccount(pub);
-  if (!acct.balances.some((x) => x.asset_code === "USDC")) {
+  const held = acct.balances.find((x) => x.asset_code === "USDC");
+  // 280 for sale + the 5% bond + 10 to stake as a juror; top up from the DEX when short
+  if (!held || Number(held.balance) < 310) {
     await classic(s.secret, [
-      Operation.changeTrust({ asset: USDC }),
-      Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "3000", destination: pub, destAsset: USDC, destAmount: "500" }),
+      ...(held ? [] : [Operation.changeTrust({ asset: USDC })]),
+      Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "3000", destination: pub, destAsset: USDC, destAmount: String(Math.ceil(320 - Number(held?.balance ?? 0))) }),
     ]);
   }
   const c = await client(s.secret);
@@ -93,7 +96,36 @@ for (const s of sellers) {
   const { hash, box } = sealPayee(s.payee);
   const tx = await c.create_offer({ seller: pub, amount: 280n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box,
     // orders of 1 to 200 USDC, screened by the anchor (it co-signs every intent)
-    terms: { min_order: 10_000_000n, max_order: 200n * 10_000_000n, gate: pk(env.ANCHOR_SECRET) } });
+    terms: { min_order: 10_000_000n, max_order: 200n * 10_000_000n, gate: pk(env.ANCHOR_SECRET), premium_bps: s.float } });
   const { result } = await tx.signAndSend();
-  console.log(`offer ${result} ${s.currency} @ ${Number(price) / 1e7} by ${pub}`);
+  console.log(`offer ${result} ${s.currency} @ ${Number(price) / 1e7}${s.float ? ` (floating, +${s.float / 100}%)` : ""} by ${pub}`);
+}
+
+// juror pool: the three standing arbiters and both sellers stake 10 USDC each. Disputes draw
+// 3 of them at random, never a party to the order.
+for (const secret of [env.ADMIN_SECRET, env.ARB1_SECRET, env.ARB2_SECRET, env.SELLER_EUR_SECRET, env.SELLER_BRL_SECRET]) {
+  const pub = pk(secret);
+  const acct = await horizon.loadAccount(pub);
+  const usdc = acct.balances.find((x) => x.asset_code === "USDC");
+  if (!usdc || Number(usdc.balance) < 10) {
+    await classic(secret, [
+      ...(usdc ? [] : [Operation.changeTrust({ asset: USDC })]),
+      Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "500", destination: pub, destAsset: USDC, destAmount: "20" }),
+    ]);
+  }
+  const c = await client(secret);
+  await (await c.join_panel({ who: pub, stake: 10n * 10_000_000n })).signAndSend();
+}
+console.log("juror pool: 5 members, 10 USDC stake each");
+
+// SEP-31: the anchor receives USDC from sending anchors and lists it as a cash-out offer,
+// which needs a USDC trustline and a little USDC of its own for the 5% bond
+const anchorPub = pk(env.ANCHOR_SECRET);
+const ab = (await horizon.loadAccount(anchorPub)).balances.find((x) => x.asset_code === "USDC");
+if (!ab || Number(ab.balance) < 30) {
+  await classic(env.ANCHOR_SECRET, [
+    ...(ab ? [] : [Operation.changeTrust({ asset: USDC })]),
+    Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "1000", destination: anchorPub, destAsset: USDC, destAmount: "50" }),
+  ]);
+  console.log("anchor: USDC trustline and 50 USDC for SEP-31 bonds");
 }

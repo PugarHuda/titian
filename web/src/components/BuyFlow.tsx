@@ -1,5 +1,6 @@
 "use client";
 
+import { connectWallet, signWith } from "@/lib/wallet";
 import { useEffect, useMemo, useState } from "react";
 import { Steps } from "./Bridge";
 import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
@@ -7,7 +8,7 @@ import { payQr } from "@/lib/payQr";
 
 type OfferRow = {
   id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number;
-  fills: number; volume: number; min: number; max: number; avgMin: number | null; lost: number;
+  fills: number; volume: number; min: number; max: number; avgMin: number | null; lost: number; premiumBps: number | null; expires: number;
 };
 type Intent = {
   intentId: number; fiatDue: string; currency: string; payee: string; provider: string; rail: string;
@@ -16,6 +17,19 @@ type Intent = {
 type Evidence = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] } };
 
 const fits = (o: OfferRow, want: number) => o.available >= want && want >= o.min && (!o.max || want <= o.max);
+
+/** Payout legs a remittance can end in, and what the recipient's account looks like there. */
+const PAYOUT_CURRENCIES = ["BRL", "MXN", "ARS", "EUR", "GBP", "CHF", "CAD", "THB"];
+const PAYEE: Record<string, { label: string; example: string }> = {
+  BRL: { label: "Pix key (pix:name@bank)", example: "pix:familia@banco.br" },
+  MXN: { label: "CLABE", example: "002180700000000019" },
+  ARS: { label: "CBU or alias", example: "familia.perez.mp" },
+  EUR: { label: "IBAN", example: "DE89 3704 0044 0532 0130 00" },
+  GBP: { label: "sort code and account", example: "04-00-04 12345678" },
+  CHF: { label: "IBAN", example: "CH93 0076 2011 6238 5295 7" },
+  CAD: { label: "Interac e-mail", example: "famille@example.ca" },
+  THB: { label: "PromptPay id", example: "0812345678" },
+};
 
 /** QR a banking app can scan, for rails that have a standard one (Pix, SEPA EPC). */
 function PayQr({ currency, payee, amount, order }: { currency: string; payee: string; amount: string; order: number }) {
@@ -126,23 +140,18 @@ export function BuyFlow({
   const fiat = offer && want > 0 ? Math.ceil(want * offer.price * 100) / 100 : 0;
   const net = want * (1 - feeBps / 10_000);
   const max = Math.floor(Math.min(limit ?? 100, offer?.available ?? 0, offer?.max || Infinity));
-  const payoutChoices = currencies.filter((c) => c !== currency);
+  // any currency the Reflector forex feed prices can be the payout leg
+  const payoutChoices = PAYOUT_CURRENCIES.filter((c) => c !== currency);
   const payoutCur = payoutChoices.includes(payout) ? payout : payoutChoices[0] ?? "";
 
-  async function connectFreighter() {
+  async function connectWalletAndSignIn() {
     setErr("");
     try {
-      const f = await import("@stellar/freighter-api");
-      const r = await f.requestAccess();
-      if (r.error) throw new Error(String(r.error));
-      setSession(await signIn(r.address, async (xdr) => {
-        const s = await f.signTransaction(xdr, { networkPassphrase: PASSPHRASE, address: r.address });
-        if (s.error) throw new Error(String(s.error));
-        return s.signedTxXdr;
-      }));
-      setAccount(r.address);
+      const address = await connectWallet();
+      setSession(await signIn(address, async (xdr) => (await signWith(address, xdr)).signedTxXdr));
+      setAccount(address);
     } catch (e) {
-      setErr(`Freighter: ${(e as Error).message}. You can also make a testnet wallet.`);
+      setErr(`Wallet: ${(e as Error).message ?? e}. You can also use a test wallet.`);
     }
   }
 
@@ -154,15 +163,10 @@ export function BuyFlow({
     await new Horizon.Server(HORIZON_URL).submitTransaction(TransactionBuilder.fromXDR(await sign(xdr), PASSPHRASE));
   }
 
-  async function sponsorFreighter() {
+  async function sponsorWallet() {
     setMaking(true); setErr("");
     try {
-      const f = await import("@stellar/freighter-api");
-      await sponsored(account, async (xdr) => {
-        const s = await f.signTransaction(xdr, { networkPassphrase: PASSPHRASE, address: account });
-        if (s.error) throw new Error(String(s.error));
-        return s.signedTxXdr;
-      });
+      await sponsored(account, async (xdr) => (await signWith(account, xdr)).signedTxXdr);
       setNeedsTrust(false);
     } catch (e) { setErr(`Could not add the trustline: ${(e as Error).message}`); }
     setMaking(false);
@@ -310,7 +314,7 @@ export function BuyFlow({
 
               <div className="mode" role="group" aria-label="Who receives">
                 <button type="button" aria-pressed={!remit} onClick={() => setRemit(false)}>USDC to my wallet</button>
-                <button type="button" aria-pressed={remit} disabled={currencies.length < 2} onClick={() => setRemit(true)}>Send to someone&apos;s bank</button>
+                <button type="button" aria-pressed={remit} onClick={() => setRemit(true)}>Send to someone&apos;s bank</button>
               </div>
 
               {currencies.length > 1 && (
@@ -332,7 +336,8 @@ export function BuyFlow({
                       <span className="name">{o.price.toFixed(4)} {o.currency}</span>
                       <br />
                       <span className="k">
-                        {o.rail}, seller {short(o.seller)}, {o.fills} sale{o.fills === 1 ? "" : "s"}
+                        {o.expires ? "a remittance cash-out" : o.rail}, seller {short(o.seller)}, {o.fills} sale{o.fills === 1 ? "" : "s"}
+                        {o.premiumBps !== null ? `, follows the oracle ${o.premiumBps >= 0 ? "+" : ""}${o.premiumBps / 100}%` : ""}
                         {o.avgMin !== null ? `, releases in ~${Math.max(1, o.avgMin)} min` : ""}
                         {o.lost ? `, ${o.lost} dispute${o.lost === 1 ? "" : "s"} lost` : ""}
                         {o.min > 1 || o.max ? `, orders ${o.min}–${o.max || "any"} USDC` : ""}
@@ -356,7 +361,7 @@ export function BuyFlow({
                 <div className="remit">
                   <p className="sub">
                     You pay {currency}. The USDC never lands in a wallet: it becomes a cash-out offer in your name at the oracle rate,
-                    and the first {payoutCur} buyer pays your recipient directly. If nobody buys, you can take the USDC back on the Sell page.
+                    and the first {payoutCur} buyer pays your recipient directly. If nobody buys within 2 days, anyone can refund it to you.
                   </p>
                   <div className="field">
                     <label htmlFor="po-cur">They receive</label>
@@ -365,8 +370,8 @@ export function BuyFlow({
                     </select>
                   </div>
                   <div className="field">
-                    <label htmlFor="po-to">Their {payoutCur === "BRL" ? "Pix key (pix:name@bank)" : "bank account"}</label>
-                    <input id="po-to" value={payoutTo} placeholder={payoutCur === "BRL" ? "pix:familia@banco.br" : "IBAN"} onChange={(e) => setPayoutTo(e.target.value)} />
+                    <label htmlFor="po-to">Their {PAYEE[payoutCur]?.label ?? "bank account"}</label>
+                    <input id="po-to" value={payoutTo} placeholder={PAYEE[payoutCur]?.example ?? "account number"} onChange={(e) => setPayoutTo(e.target.value)} />
                   </div>
                 </div>
               )}
@@ -375,7 +380,7 @@ export function BuyFlow({
                 <>
                   <p className="sub mt">Sign in so the USDC can only go to an account you control.</p>
                   <div className="signin">
-                    <button type="button" className="btn light plain" onClick={connectFreighter}>Freighter</button>
+                    <button type="button" className="btn light plain" onClick={connectWalletAndSignIn}>Connect a wallet</button>
                     <button type="button" className="btn ghost plain" disabled={making} onClick={makeTestWallet}>{making ? "Creating…" : "Test wallet"}</button>
                   </div>
                 </>
@@ -386,7 +391,7 @@ export function BuyFlow({
                 </p>
               )}
               {needsTrust && account && !fixedAccount && (
-                <button type="button" className="btn ghost wide mt" disabled={making} onClick={sponsorFreighter}>
+                <button type="button" className="btn ghost wide mt" disabled={making} onClick={sponsorWallet}>
                   {making ? "Adding USDC…" : "Add USDC to my wallet: Titian pays the reserve"}
                 </button>
               )}
@@ -468,7 +473,7 @@ export function BuyFlow({
               {intent.onward ? (
                 <p className="sub">
                   Paid. The USDC is now a {intent.onward} cash-out offer in your name at the oracle rate, and the next {intent.onward} buyer
-                  pays your recipient. Track it on the <a href="/sell">Sell page</a>. Checked on-chain:
+                  pays your recipient. <a href={`/r/${intent.intentId}`}>Track it</a>, and share that link with your recipient. Checked on-chain:
                 </p>
               ) : (
                 <p className="sub">The escrow released your USDC{usdc(intent.fee) > 0 ? ` (fee ${usdc(intent.fee)} USDC)` : ""}. Checked on-chain:</p>

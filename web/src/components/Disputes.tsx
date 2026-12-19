@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { EXPERT, PASSPHRASE } from "@/lib/config";
+import { EXPERT } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
+import { connectWallet, signWith } from "@/lib/wallet";
 
 type Order = { intentId: number; recipient: string; caller: string; seller: string; amount: string; fiatDue: string; currency: string; rail: string; created: number; expires: number };
-type Detail = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] } };
+type Detail = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] }; panel: string[] };
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export function Disputes() {
   const [list, setList] = useState<Order[] | null>(null);
   const [details, setDetails] = useState<Record<number, Detail>>({});
-  const [panel, setPanel] = useState<{ arbiters: string[]; k: number; bondBps: number }>({ arbiters: [], k: 1, bondBps: 0 });
+  const [panel, setPanel] = useState<{ arbiters: string[]; k: number; bondBps: number; pool: string[]; stake: number }>({ arbiters: [], k: 1, bondBps: 0, pool: [], stake: 0 });
   const [addr, setAddr] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
@@ -20,27 +21,34 @@ export function Disputes() {
     const [d, o] = await Promise.all([fetch("/api/intents?disputed=1").then((r) => r.json()), fetch("/api/offers").then((r) => r.json())]);
     const orders: Order[] = d.intents ?? [];
     setList(orders);
-    setPanel({ arbiters: o.arbiters ?? [], k: o.arbiterK ?? 1, bondBps: o.bondBps ?? 0 });
+    setPanel({ arbiters: o.arbiters ?? [], k: o.arbiterK ?? 1, bondBps: o.bondBps ?? 0, pool: o.pool ?? [], stake: o.jurorStake ?? 0 });
     const ds = await Promise.all(orders.map((x) => fetch(`/api/evidence?intent=${x.intentId}`).then((r) => r.json())));
     setDetails(Object.fromEntries(orders.map((x, k) => [x.intentId, ds[k]])));
   };
   useEffect(() => { load(); }, []);
 
   async function connect() {
-    const r = await (await import("@stellar/freighter-api")).requestAccess();
-    if (r.error) return setMsg({ ok: false, text: `Freighter: ${r.error}` });
-    setAddr(r.address);
+    try {
+      setAddr(await connectWallet());
+    } catch (e) { setMsg({ ok: false, text: `Wallet: ${(e as Error).message ?? e}` }); }
+  }
+
+  async function pool(join: boolean) {
+    setBusy(join ? "join" : "leave"); setMsg(null);
+    try {
+      const c = await walletClient(addr, (xdr) => signWith(addr, xdr));
+      const tx = join ? await c.join_panel({ who: addr, stake: BigInt(Math.round(panel.stake * 1e7)) }) : await c.leave_panel({ who: addr });
+      const sent = await tx.signAndSend();
+      setMsg({ ok: true, text: join ? `You staked ${panel.stake} USDC and joined the juror pool.` : "You left the pool; your stake is back in your wallet.", hash: sent.sendTransactionResponse?.hash });
+      load();
+    } catch (e) { setMsg({ ok: false, text: String((e as Error).message).slice(0, 240) }); }
+    setBusy("");
   }
 
   async function vote(o: Order, toBuyer: boolean) {
     setBusy(`${o.intentId}${toBuyer}`); setMsg(null);
     try {
-      const f = await import("@stellar/freighter-api");
-      const c = await walletClient(addr, async (xdr) => {
-        const s = await f.signTransaction(xdr, { networkPassphrase: PASSPHRASE, address: addr });
-        if (s.error) throw new Error(String(s.error));
-        return { signedTxXdr: s.signedTxXdr, signerAddress: s.signerAddress };
-      });
+      const c = await walletClient(addr, (xdr) => signWith(addr, xdr));
       const sent = await (await c.vote({ arbiter: addr, intent_id: BigInt(o.intentId), to_buyer: toBuyer })).signAndSend();
       setMsg({ ok: true, text: `Your vote on order #${o.intentId} is recorded: ${toBuyer ? "pay the buyer" : "return to the seller"}.`, hash: sent.sendTransactionResponse?.hash });
       load();
@@ -48,7 +56,7 @@ export function Disputes() {
     setBusy("");
   }
 
-  const member = addr && panel.arbiters.includes(addr);
+  const inPool = !!addr && panel.pool.includes(addr);
   const who = (o: Order, a: string) => (a === o.seller ? "Seller" : a === o.recipient || a === o.caller ? "Buyer" : short(a));
   return (
     <div className="two">
@@ -59,6 +67,7 @@ export function Disputes() {
         {list?.map((o) => {
           const d = details[o.intentId];
           const voted = d && addr && (d.votes.buyer.includes(addr) || d.votes.seller.includes(addr));
+          const member = !!addr && !!d?.panel.includes(addr);
           return (
             <div key={o.intentId} className="order">
               <div className="top-line">
@@ -71,7 +80,10 @@ export function Disputes() {
               {d && (
                 <>
                   <span style={{ fontSize: "0.82rem" }}>
-                    Votes: {d.votes.buyer.length} pay the buyer, {d.votes.seller.length} return to the seller ({panel.k} of {panel.arbiters.length} decide)
+                    Votes: {d.votes.buyer.length} pay the buyer, {d.votes.seller.length} return to the seller ({Math.min(panel.k, d.panel.length)} of {d.panel.length} decide)
+                  </span>
+                  <span style={{ fontSize: "0.8rem", color: "#9ba19f" }}>
+                    Drawn for this order: {d.panel.map((a) => <code key={a} style={{ marginRight: 6 }}>{short(a)}</code>)}
                   </span>
                   {d.evidence.map((x, k) => (
                     <p key={k} className="note-item"><b>{who(o, x.by)}:</b> {x.note}</p>
@@ -101,16 +113,25 @@ export function Disputes() {
           <li>The buyer or the seller freezes the order before it expires.</li>
           <li>Both add notes on-chain: the time they paid, a bank reference, a receipt&apos;s sha256.</li>
           <li>
-            A panel of {panel.arbiters.length || "…"} votes. {panel.k} matching votes execute: pay the buyer, or return the USDC to the seller. Nothing else is possible.
+            The contract draws 3 jurors at random from the staked pool, never the buyer or the seller of that order. {panel.k} matching votes
+            execute: pay the buyer, or return the USDC to the seller. Nothing else is possible.
           </li>
           <li>Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.</li>
           <li>If the panel has not ruled 7 days after the order expired, anyone can return it to the seller. A valid proof settles it at any time.</li>
         </ol>
-        <p className="sub mt">
-          Panel: {panel.arbiters.map((a) => <code key={a} style={{ marginRight: 6 }}>{short(a)}</code>)}
-          <br />
-          {addr ? (member ? "You are a panel member." : "This wallet is not on the panel.") : (
-            <button type="button" className="linkish" style={{ color: "inherit" }} onClick={connect}>Sign in as a panel member</button>
+        <h2 className="mt">The juror pool</h2>
+        <p className="sub">
+          {panel.pool.length} members, each staking {panel.stake} USDC. Anyone who has not lost a dispute as a seller can join, and leave
+          again once no open dispute they sit on is left. If the pool is too small, the standing arbiters fill the seats:{" "}
+          {panel.arbiters.map((a) => <code key={a} style={{ marginRight: 6 }}>{short(a)}</code>)}
+        </p>
+        <p className="sub">
+          {!addr ? (
+            <button type="button" className="linkish" style={{ color: "inherit" }} onClick={connect}>Connect a wallet to vote or join</button>
+          ) : inPool ? (
+            <button type="button" className="btn ghost" disabled={!!busy} onClick={() => pool(false)}>{busy === "leave" ? "Leaving…" : "Leave the pool, take my stake back"}</button>
+          ) : (
+            <button type="button" className="btn ghost" disabled={!!busy} onClick={() => pool(true)}>{busy === "join" ? "Staking…" : `Stake ${panel.stake} USDC and join`}</button>
           )}
         </p>
       </section>

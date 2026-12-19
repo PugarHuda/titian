@@ -8,7 +8,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDDQYC2O6ZHPCNMV43QIP73OAEB6PX5OBW3F2E3A623NCC2E3FFVZXGD`](https://stellar.expert/explorer/testnet/contract/CDDQYC2O6ZHPCNMV43QIP73OAEB6PX5OBW3F2E3A623NCC2E3FFVZXGD)
+- Escrow contract: [`CCJZ22OA5N5ZJGCAPRTSFL4ORB3XOL6CEV2545AU2VK3DC2PQEHJMR2I`](https://stellar.expert/explorer/testnet/contract/CCJZ22OA5N5ZJGCAPRTSFL4ORB3XOL6CEV2545AU2VK3DC2PQEHJMR2I)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -82,7 +82,9 @@ on-chain digest matches what Reclaim attestors actually sign.
 | `dispute` / `vote` | The buyer (through the anchor), the caller or the seller freezes an open order. Both sides can attach notes on-chain (`add_evidence`: a bank reference, a payment time, a receipt's sha256). A panel of arbiters votes, and k matching votes (2 of 3 on testnet) execute. The panel can only send the order to the buyer or back to the seller, and a late valid proof still settles it. If the panel has not decided 7 days after expiry, anyone can return it to the seller, so a dispute cannot freeze liquidity forever. Open disputes, votes and notes are public at `/disputes`. Test: `panel_votes_and_slashes_the_bond`. |
 | Seller bond | Listing an offer locks a bond on top of it (5% on testnet). When the panel rules for the buyer, 10% of the order moves from the seller's bond to the buyer, capped at the bond. A seller who ignores real payments pays for it, and their "disputes lost" count shows next to every offer. |
 | Order rules per offer | Sellers set a minimum and maximum order size, and can require that every order is co-signed by the anchor (`gate`, as in ZKP2P's gating service). The anchor co-signs only after SEP-10 sign-in and a per-IP and per-account rate limit, so bots cannot lock the seller's liquidity from fresh accounts. Test: `offer_rules_size_and_gate`. |
-| Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts. Test: `escrow_always_backs_every_offer`. |
+| Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts plus juror stakes. `/stats` runs the same check live against testnet. Test: `escrow_always_backs_every_offer`. |
+| Juror pool | Anyone with a clean record can stake USDC (`join_panel`, 10 USDC on testnet) to sit on dispute panels. Each dispute draws 3 jurors at random with the Soroban PRNG, never the buyer, the caller or the seller, and the standing arbiters only fill empty seats. A juror cannot withdraw the stake while on an open case. Test: `staked_jurors_are_drawn_for_disputes`. |
+| Cooldown for no-shows | An order that expires unpaid, or that the panel returns to the seller, is a strike on the buyer. Three strikes within 24 hours and the account cannot open orders until the window passes. Test: `buyers_who_never_pay_cool_down`. |
 | Buyer limits | A new account can reserve up to 100 USDC. Each purchase settled by a proof or by the panel adds 100, up to 1,000. A seller's manual release does not count, so a seller cannot raise a sock-puppet buyer's limit. This bounds how much liquidity one fresh account can lock without paying. |
 | Protocol fee | 0.25% of released USDC, capped at 1% in the contract. If the fee cannot be delivered (say `fee_to` loses its trustline), it is waived, so nothing the admin does can block a buyer's release. |
 | Oracle average | The ±3% band uses a time-weighted average of the last 5 Reflector records (`prices`): each price counts for as long as it was the latest. One bad tick cannot move it, and a stale record does not count as much as a fresh one. Tests: `price_band_enforced`, `reference_price_is_time_weighted`. |
@@ -95,7 +97,9 @@ A buyer can choose **Send to someone's bank** instead of **USDC to my wallet**. 
 the recipient's Pix key. When the proof settles, the USDC does not go to a wallet. The contract turns it into a new
 BRL cash-out offer in the sender's name, priced at the oracle rate, with the recipient's Pix key as payee. The next
 BRL buyer pays the family directly, and their USDC comes from that offer. Neither leg needs a licensed company, and
-if nobody buys, the sender can take the USDC back on the Sell page. Test: `remittance_becomes_a_cash_out_offer`.
+if nobody buys within 2 days, anyone can refund the USDC to the sender (the tracking page has a button; the anchor pays
+the fee). The payout leg can be any currency the Reflector forex feed prices: BRL, MXN, ARS, EUR, GBP, CHF, CAD or THB.
+Sender and family follow the money at `/r/<order>`. Test: `remittance_becomes_a_cash_out_offer`.
 
 <img src="docs/remit.png" width="380" alt="Send to someone's bank"> <img src="docs/pay.png" width="380" alt="Pay card with SEPA QR">
 
@@ -116,15 +120,22 @@ this way and holds 0 XLM.
   Atom feed of open orders that works with any feed reader, IFTTT or Zapier.
 - **Receipts.** `/receipts` lists every release, panel vote and slashed bond from the last week, read straight from
   the contract's events, each linked to its transaction.
+- **Floating price.** An offer can follow the oracle at a premium (`premium_bps`, say +1%) instead of a fixed price, so
+  it never drifts out of the ±3% band. `set_premium` and `set_price` switch between the two.
+- **Pause.** `set_paused` stops new orders while the seller is away, without closing the offer.
+- **Lower bond for a good record.** Sellers with 10 sales and no lost dispute post half the bond. Test:
+  `trusted_sellers_post_half_the_bond`.
 - `close_offer` returns the unsold USDC and the bond once no order is open; `set_price` lets a seller reprice to
   compete.
+- **Numbers.** `/stats` shows last week's volume, settle time, share released by proof, disputes and slashed bonds, and
+  a proof of reserves: what the contract owes, offer by offer and juror by juror, against the USDC it holds.
 
 ![Receipts page](docs/receipts.png)
 
-### A stateless anchor (SEP-1, 10, 12, 24, 38)
+### A stateless anchor (SEP-1, 10, 12, 24, 31, 38)
 
-The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep38}`) implements SEP-1, SEP-10, SEP-12, SEP-24 and
-SEP-38 without any database:
+The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep31,sep38}`) implements SEP-1, SEP-10, SEP-12, SEP-24,
+SEP-31 and SEP-38 without any database:
 
 - SEP-24 transaction ids are HMAC-tagged, so the server can check them without storing them.
 - Each deposit's status (`pending_user_transfer_start` → `completed` / `expired`) is written to the escrow contract
@@ -134,6 +145,12 @@ SEP-38 without any database:
 - SEP-38 prices come from the cheapest live offer that can fill the order. A firm quote's id is a signed token that
   carries the quote, so nothing is stored. A SEP-24 deposit started with `quote_id` reserves exactly the quoted offer
   and size.
+- **SEP-31 receive.** A sending anchor registers the receiver with SEP-12 (`sep31-receiver-brl` and so on, one type per
+  corridor) and gets back an id that *is* the receiver's account, sealed for Titian. It posts the transaction, pays
+  USDC with the given hash memo, and Titian lists that USDC as a cash-out offer at the oracle rate with the receiver as
+  payee. The first local buyer pays the receiver and proves it to the escrow; the SEP-31 status moves from
+  `pending_sender` to `pending_receiver` to `completed`. The only state, which offer a payment became, is a data entry
+  on the anchor's own account. `node web/scripts/sep31-sender.ts https://titian-six.vercel.app` runs the whole thing.
 - SEP-12 answers `ACCEPTED` with no fields: on-chain buyer limits take the place of KYC at these sizes, and wallets
   that check SEP-12 before a deposit get a clear answer instead of a missing server.
 
@@ -154,16 +171,17 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Stellar Asset Contract for Circle testnet USDC (`transfer`, `try_transfer`) | escrow transfers, protocol fee |
 | SEP-1 `stellar.toml`, SEP-10 web auth, SEP-12 customer, SEP-24 interactive deposit, SEP-38 quotes | `web/src/app/.well-known`, `auth`, `kyc`, `sep24`, `sep38` |
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
-| Freighter | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; panel members sign `vote` |
+| Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
+| SEP-31 receive, classic payments with hash memos, account data entries | `web/src/app/sep31`, `web/src/lib/sep31.ts` |
 
 ## Try it
 
 1. **In the browser:** open https://titian-six.vercel.app, choose **Test wallet** (a sponsored account with 0 XLM)
-   or sign in with Freighter, reserve some USDC, then press **Send … and prove it**. The web app signs in with SEP-10 too, so an
+   or connect any Stellar wallet, reserve some USDC, then press **Send … and prove it**. The web app signs in with SEP-10 too, so an
    order can only be opened by the account that will receive the USDC. The page shows the settlement transaction and the signed transfer record.
 2. **From a real Stellar wallet:** at https://demo-wallet.stellar.org, generate a keypair, choose **Add asset** with
    `USDC` and home domain `titian-six.vercel.app`, add the trustline, then pick **SEP-24 Deposit**.
-3. **As a seller, or to cash out:** open `/sell` with Freighter on testnet. **Get 200 testnet USDC** swaps XLM on
+3. **As a seller, or to cash out:** open `/sell` and connect a wallet on testnet. **Get 200 testnet USDC** swaps XLM on
    the DEX. Then list an offer, or choose **Cash out to my bank** to offer USDC at the oracle rate. If your price is
    more than 3% from the oracle rate, the contract refuses the offer. Orders on your offers appear with **release**
    and **dispute** buttons.
@@ -171,8 +189,8 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
    and prove it. Switch to **Pay in BRL** and the new cash-out offer appears; buying from it shows the family's Pix
    key and a Pix QR code.
 5. **Disputes:** on the buy screen, **I paid but the proof fails** freezes the order and lets you add notes for the
-   panel. It shows up at `/disputes`, where panel members vote with Freighter, or from a terminal:
-   `node web/scripts/vote.ts <order> buyer ADMIN_SECRET`.
+   panel. It shows up at `/disputes` with the three jurors drawn for it, who vote there with their wallet, or from a
+   terminal: `node web/scripts/vote.ts <order> buyer`. Anyone can stake to join the pool on the same page.
 6. **From a script:** `node web/scripts/sep24-wallet.ts https://titian-six.vercel.app` plays the wallet side of the
    protocol (SEP-1 → SEP-10 → SEP-24 → reserve → prove → poll status). `node web/scripts/smoke.ts` runs, on testnet, a
    purchase by a sponsored 0-XLM buyer, a remittance that becomes a BRL cash-out offer, and a dispute with a note,
@@ -189,8 +207,9 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   rail on-chain with `set_provider`, giving Reclaim's attestor addresses and that provider's `providerHash`.
 - **"zkTLS" means an attestor's signature here, not an on-chain SNARK.** The TLS session is proven to the Reclaim
   attestor network. On-chain, the contract verifies that attestor's ECDSA signature and the claim contents.
-- **The panel is three testnet keys held by the team.** In production its members would be independent (other
-  sellers, a dispute service, a community multisig). Their power is bounded by the contract: k of them can only decide
+- **The juror pool on testnet is five keys held by the team** (seeded so disputes can be demoed). Anyone can join it
+  with a stake, and the draw is random, but with only five members a determined attacker could join with several
+  accounts. Production needs a bigger pool and stake weighting. Their power is bounded by the contract: k of them can only decide
   between the buyer and the seller of a frozen order.
 - **Cash-out runs through the web app, not SEP-24 withdraw.** A wallet-initiated withdraw would mean the anchor takes
   custody of the USDC first. Titian keeps the user's USDC in the user's own offer instead.
@@ -206,11 +225,17 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
     with a second network.
   - A full reverse auction: sellers compete by repricing (`set_price`), and buyers see the cheapest offer first.
   - A Telegram bot: the Atom feed covers notifications without a bot token.
+  - Encrypted buyer–seller chat: browser wallets do not expose a key for encryption, and a chat needs storage, which
+    this anchor avoids. On-chain evidence notes cover disputes.
+  - A shared rate limit store (Redis): the limits are per server instance. The two that protect money are enforced
+    on-chain instead (the sponsorship cap from the anchor's own `num_sponsoring`, and buyer cooldowns).
+- **Languages.** Navigation and the landing page's lead copy switch to Bahasa Indonesia or Portuguese (Brazil); the
+  rest of the app is in English.
 
 ## Repository
 
 ```
-contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 28 tests
+contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 33 tests
   src/lib.rs           offers, intents, fulfill, panel disputes, bonds, remittances, limits, fee, Reflector band, SEP-24 status
   src/proof.rs         claim digest, JSON field reader, decimal parser (pure, no_std)
   src/test.rs          signed-claim tests incl. a real Reclaim production proof, and the escrow invariant fuzz test
