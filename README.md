@@ -18,6 +18,33 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
   (`gh attestation verify titian-ramp_v1.3.0.wasm -R PugarHuda/titian`), registered with stellar.expert's source
   validation.
 
+**At a glance**
+- **Buy:** pay a seller from your own bank or PayPal; a zkTLS proof of that transfer, checked on-chain, releases the USDC.
+- **Sell or withdraw:** your USDC becomes a cash-out offer in your own name; a local buyer pays your bank and takes it.
+  Through SEP-24 withdraw too, with no custody by the anchor.
+- **When a proof is impossible:** a staked, randomly drawn 2-of-3 jury with appeals, bonds and slashing decides.
+- **Any Stellar wallet** sees an ordinary anchor: SDF's anchor test suite passes on SEP-1, 10, 12, 24, 31 and 38.
+- **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on the live contract.
+
+```mermaid
+flowchart LR
+  subgraph Buyer
+    B1[bank / PayPal app]
+  end
+  subgraph Seller
+    S1[USDC]
+  end
+  S1 -- create_offer --> E[(Soroban escrow)]
+  W[any SEP-24 wallet] -- deposit / withdraw --> A[Titian anchor<br/>stateless SEP-1/10/12/24/31/38]
+  A -- signal_intent --> E
+  B1 -- bank transfer --> Seller
+  B1 -. TLS session .-> R[Reclaim attestor]
+  R -- signed claim --> E
+  E -- fulfill: hash, signature, amount, payee, order id --> U[USDC to buyer]
+  E -- no proof: dispute --> J[staked jury, appeals]
+  E -- large order --> T[Trustless Work escrow<br/>Titian is its dispute resolver]
+```
+
 ![Buy page](docs/buy.png)
 
 ## Three minutes, for judges
@@ -39,6 +66,10 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
    A signed claim for that payment is in [`docs/paypal-proof-7.json`](docs/paypal-proof-7.json); `/verify` checks it
    in the browser. (The first PayPal order, #0 on the previous deployment, settled in
    [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d).)
+8. **Cash out, the way a wallet does it:** https://titian-six.vercel.app/withdraw → **Try it with a test wallet**. The page
+   plays the wallet (Friendbot, 20 USDC from the DEX, SEP-10, SEP-24 withdraw), then you list the USDC as a cash-out
+   offer to any account. The status line is what a wallet's `/transaction` poll returns; the next buyer in that
+   currency is matched to your offer.
 
 ## The problem
 
@@ -473,7 +504,8 @@ Notes for the next team building on Soroban:
 - **A second, self-hosted attestor**, so rails can require 2-of-2 instead of trusting Reclaim alone.
 - **Post-settlement hooks**, as in zkp2p v2: a buyer names a contract to call with the USDC (swap, deposit, pay).
 - **Mainnet checklist:** an external audit; an admin key in a multisig or behind a timelock; a juror pool that the
-  team does not run; real Reflector feeds for every currency; and rate limits on the anchor moved to Redis.
+  team does not run; real Reflector feeds for every currency; and Redis made required (without it the anchor's rate
+  limits fall back to per-server memory).
 
 ## Repository
 
