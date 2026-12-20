@@ -1,11 +1,38 @@
 import { connection } from "next/server";
+import { contract } from "@stellar/stellar-sdk";
+import { PASSPHRASE, RPC_URL } from "@/lib/config";
+import { gaianRates } from "@/lib/gaian";
 import { stats } from "@/lib/stats";
+import { treasuryReady, treasuryStatus } from "@/lib/treasury";
+
+// The v1.4 source (commit-reveal votes, buyer deposits, mediation, hooks) runs as a second
+// instance; the app itself stays on v1.3.1 so open orders and the recorded demo stay valid.
+const V14 = "CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V";
+// corridors the Reflector forex oracle prices on testnet; Gaian's rates fill in the rest
+const REFLECTOR = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
+
+async function v14() {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c = (await contract.Client.from({ contractId: V14, rpcUrl: RPC_URL, networkPassphrase: PASSPHRASE })) as any;
+    const t = (await c.totals()).result as { orders: number; settled: number; disputes: number };
+    return { offers: Number((await c.offer_count()).result), orders: Number(t.orders), settled: Number(t.settled), disputes: Number(t.disputes) };
+  } catch {
+    return null;
+  }
+}
 
 const f = (x: number, d = 2) => x.toLocaleString("en", { maximumFractionDigits: d });
 
 export default async function Stats() {
   await connection();
-  const s = await stats();
+  const [s, rates, tr, v] = await Promise.all([
+    stats(),
+    gaianRates().catch(() => ({} as Awaited<ReturnType<typeof gaianRates>>)),
+    treasuryReady() ? treasuryStatus().catch(() => null) : null,
+    v14(),
+  ]);
+  const res = tr ? JSON.parse(tr.reserves.payload) : null;
   const w = s.week;
   const r = s.reserves;
   return (
@@ -67,6 +94,50 @@ export default async function Stats() {
           {r.ok ? "They match to the last stroop. The randomised test escrow_always_backs_every_offer checks the same equality after every step." : "They do not match: please report this."}
         </p>
       </section>
+
+      {res && (
+        <section className="panel mt">
+          <h2>The anchor&apos;s treasury (Fystack MPC)</h2>
+          <p className="sub">Cash-outs to QR codes land here first; the hot account that pays Gaian is refilled from it under a Fystack policy.</p>
+          <table className="reserves">
+            <tbody>
+              <tr><td>Treasury, on the ledger</td><td>{f(res.treasury.on_ledger, 7)}</td></tr>
+              <tr><td>Treasury, per Fystack</td><td>{f(res.treasury.per_fystack, 7)}</td></tr>
+              <tr><td>Hot payout float</td><td>{f(res.hot_float.on_ledger, 7)}</td></tr>
+              <tr className="total"><td>USDC on the ledger</td><td>{f(res.total_on_ledger, 7)}</td></tr>
+            </tbody>
+          </table>
+          <p className="note">
+            Signed by the anchor&apos;s key in <a href="/api/treasury">/api/treasury</a>; the refill policy is checked against Fystack&apos;s validator at{" "}
+            <a href="/api/treasury?check=policy">/api/treasury?check=policy</a>.{res.treasury.fystack_lag ? ` Fystack's index trails the ledger by ${f(res.treasury.fystack_lag, 7)} USDC right now.` : ""}
+          </p>
+        </section>
+      )}
+
+      {Object.keys(rates).length > 0 && (
+        <section className="panel mt">
+          <h2>Local currency per USDC (Gaian)</h2>
+          <p className="sub">Gaian&apos;s reference rates for the markets it pays out to. Reflector, the oracle that bounds offer prices, does not carry the ones marked new.</p>
+          <table className="reserves">
+            <tbody>
+              {Object.entries(rates).map(([c, x]) => (
+                <tr key={c}><td>{x.fiat} ({c}){REFLECTOR.includes(x.fiat) ? "" : " · new"}</td><td>{f(x.rate, 4)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {v && (
+        <section className="panel mt">
+          <h2>Contract v1.4, second instance</h2>
+          <p className="sub">
+            Commit-reveal panel votes, refundable buyer deposits, mediated splits and post-settlement hooks, on{" "}
+            <a href={`https://stellar.expert/explorer/testnet/contract/${V14}`}>{V14.slice(0, 6)}…{V14.slice(-4)}</a>: {v.offers} offers, {v.orders} orders,
+            {" "}{v.settled} settled, {v.disputes} disputes. Every step of its scripted run is linked in docs/v14-testnet.md.
+          </p>
+        </section>
+      )}
     </div>
   );
 }
