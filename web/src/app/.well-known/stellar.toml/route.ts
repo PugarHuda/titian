@@ -8,6 +8,7 @@ export async function GET(req: Request) {
 NETWORK_PASSPHRASE = "${PASSPHRASE}"
 SIGNING_KEY = "${anchorKeypair().publicKey()}"
 WEB_AUTH_ENDPOINT = "${o}/auth"
+TRANSFER_SERVER = "${o}/sep6"
 TRANSFER_SERVER_SEP0024 = "${o}/sep24"
 ANCHOR_QUOTE_SERVER = "${o}/sep38"
 KYC_SERVER = "${o}/kyc"

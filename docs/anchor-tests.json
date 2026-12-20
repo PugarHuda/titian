@@ -43,5 +43,49 @@
   "contexts": [
    "sep31"
   ]
+ },
+ "6": {
+  "deposit": {
+   "transactionFields": {}
+  },
+  "withdraw": {
+   "types": {
+    "SEPA": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "FPS": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "PIX": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "SPEI": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "CBU": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "INTERAC": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    },
+    "PROMPTPAY": {
+     "transactionFields": {
+      "dest": "DE89370400440532013000"
+     }
+    }
+   }
+  }
  }
 }

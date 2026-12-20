@@ -12,7 +12,10 @@ export async function feeBps(): Promise<number> {
 }
 
 export async function bestOffer(currency: string, usdc = 0) {
-  const offers = (await listOffers()).filter((o) => o.currency === currency && Number(o.available) / 1e7 >= usdc);
+  // an offer that can take an order of this size: enough left, and inside its min/max order
+  const want = BigInt(Math.round(usdc * 1e7));
+  const offers = (await listOffers()).filter((o) =>
+    o.currency === currency && o.available >= want && (usdc === 0 ? o.min_order <= o.available : want >= o.min_order) && (o.max_order === 0n || want <= o.max_order));
   offers.sort((a, b) => Number(a.price_e7 - b.price_e7));
   return offers[0] ?? null;
 }

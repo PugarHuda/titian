@@ -8,6 +8,7 @@
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { Asset, BASE_FEE, Horizon, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { anchorKeypair } from "./anchor";
+import { kv } from "./http";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
 import { keyClient, readClient } from "./ramp";
 import { sealPayee } from "./seal";
@@ -196,12 +197,14 @@ export async function sep31Transaction(id: string, p: Payload, origin: string) {
     o = (await c.offer({ offer_id: BigInt(offerId) })).result;
   }
   const refunded = o.closed ? Number(p.amount) - Number(o.sold) / 1e7 : 0;
-  const price = Number((await c.offer_price({ offer_id: BigInt(offerId) })).result) / 1e7;
+  const priceE7 = BigInt((await c.offer_price({ offer_id: BigInt(offerId) })).result);
+  // the contract's fiat_due: ceil(amount * price) in cents, rounding in the seller's favour
+  const cents = (BigInt(Math.round(Number(p.amount) * 1e7)) * priceE7 * 100n + 10n ** 14n - 1n) / 10n ** 14n;
   const status = o.closed && refunded > 0 ? "refunded" : o.sold > 0n && o.available === 0n && o.locked === 0n ? "completed" : "pending_receiver";
   return {
     ...base,
     status,
-    amount_out: (Number(p.amount) * price).toFixed(2),
+    amount_out: (Number(cents) / 100).toFixed(2),
     amount_out_asset: `iso4217:${r?.currency}`,
     more_info_url: `${origin}/r/o${offerId}`,
     ...(refunded > 0 && { refunds: { amount_refunded: refunded.toFixed(7), amount_fee: "0", payments: [{ id_type: "stellar", amount: refunded.toFixed(7), fee: "0" }] } }),
@@ -215,4 +218,21 @@ export async function sep31Transaction(id: string, p: Payload, origin: string) {
       ? `A local buyer reserved offer #${offerId} and is paying the receiver now.`
       : `Listed as cash-out offer #${offerId}; the first ${r?.currency} buyer pays the receiver directly.`,
   };
+}
+
+/**
+ * A withdrawal paid the classic way (SEP-24 classic wallets, SEP-6): USDC to the anchor with a
+ * hash memo, then the SEP-31 payout path lists it to the user's account and refunds it after two
+ * days unpaid. Bound once per withdrawal id (NX), so the payee cannot be swapped later.
+ */
+export async function bindClassicWithdrawal(txid: string, account: string, currency: string, payee: string, amount: number) {
+  if (!CORRIDORS[currency]) return { error: `no payout corridor for ${currency}`, code: 400 };
+  const p = payee.trim();
+  if (!p || p.length > 200 || p.includes("\n")) return { error: "enter the account buyers pay, up to 200 characters on one line", code: 400 };
+  if (!(amount >= 1 && amount <= 1000)) return { error: "amount must be between 1 and 1000 USDC", code: 400 };
+  const id31 = newTransactionId({ amount: String(amount), receiver: receiverId(currency, p), sender: account, at: Math.floor(Date.now() / 1000) });
+  const set = await kv([["SET", `titian:w24c:${txid}`, id31, "NX", "EX", String(30 * 86400)]]);
+  if (!set) return { error: "classic withdrawals need the anchor's store, which is not reachable", code: 503 };
+  if (set[0] !== "OK") return { error: "this withdrawal already has payment instructions", code: 409 };
+  return { account: anchorKeypair().publicKey(), memo: memoOf(id31).toString("base64"), memo_type: "hash", amount: String(amount) };
 }

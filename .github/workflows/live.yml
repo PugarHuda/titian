@@ -23,7 +23,7 @@ jobs:
               c["31"].sendingAnchorClientSecret = kp.secret();
               require("fs").writeFileSync("cfg.json", JSON.stringify(c));
             });'
-      - run: npx -y @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c cfg.json
+      - run: npx -y @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 6 10 12 24 31 38 -c cfg.json
   wallet-journeys:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: web } }
@@ -38,3 +38,5 @@ jobs:
         run: node scripts/sep31-sender.ts https://titian-six.vercel.app
       - name: SEP-24 withdraw, from a classic wallet's side
         run: node scripts/sep24-classic-withdraw.ts https://titian-six.vercel.app
+      - name: SEP-6 deposit and withdraw, from a wallet's side
+        run: node scripts/sep6-wallet.ts https://titian-six.vercel.app
