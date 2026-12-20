@@ -496,7 +496,7 @@ and the contract was redeployed:
   - A seller could dodge a ruling by releasing by hand.
   - An appeal bond could be stranded if a late proof settled the order.
   - An appeal panel could be smaller than the panel it overturns.
-- **Fixed in the source, not in the live deployment: votes were public while a panel was still voting.** A later
+- **Fixed in v1.4, which runs on testnet as a second contract: votes were public while a panel was still voting.** A later
   juror could see the earlier votes and follow them, which weakens the coherence incentive. `main` now has
   commit-reveal voting as in Kleros: `commit_vote` posts sha256(juror ‖ order ‖ vote ‖ salt), and `reveal_vote` opens
   only once every juror has committed or 12 hours have passed, after which nobody can commit. The commitment names
@@ -505,9 +505,14 @@ and the contract was redeployed:
 - **Same, for liquidity griefing: a refundable buyer deposit.** `set_buyer_deposit` lets a seller ask for up to 10% of
   each order, locked while it is open, returned when it ends any other way, and paid to the seller if the buyer lets
   it expire or loses it to the panel. Test: `a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry`.
-- **Why both wait:** the live contract has no upgrade function, by design, so shipping them means a new contract id,
-  and every live record (the PayPal order, the demo video, receipts) points at the current one. The deployed WASM is
-  tag `v1.3.1`; `main` is v1.4 source, built and tested in CI.
+- **Both are live on a second contract, not the app's.** The app's contract has no upgrade function, by design, and
+  every live record (the PayPal order, the demo video, receipts) points at it, so v1.4 runs beside it:
+  [`CDHSGBY5…`](https://stellar.expert/explorer/testnet/contract/CDHSGBY5TH5C67UD45JUHL4X6PWWJ3OQEGTU5QLJTGSD2PMDRLM6O2F5).
+  `scripts/v14-testnet.sh` deployed it from `main` and played both features there, and
+  [`docs/v14-testnet.md`](docs/v14-testnet.md) links each of the 12 transactions. In that run a buyer who let an order
+  expire lost the 0.50 USDC deposit to the seller. An early reveal was refused (error 43), and so was a juror who
+  revealed a different vote than it committed (error 45). Two revealed votes then ruled for the buyer. The app's
+  contract is tag `v1.3.1`.
 - **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
   stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
   `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
@@ -538,8 +543,8 @@ Notes for the next team building on Soroban:
 
 ## Roadmap
 
-- **Deploy v1.4** (commit-reveal votes and buyer deposits, both in `main`), with the web app committing and revealing
-  for jurors and showing the deposit on offers that ask for one.
+- **Move the app to v1.4** (running on testnet as a second contract, see the security review), with the web app
+  committing and revealing for jurors and showing the deposit on offers that ask for one.
 - **Mediation before a panel**, as in Bisq: the two sides are first offered a split they can both sign, and jurors are
   drawn only if that fails.
 - **Reputation on-chain for other contracts.** `/api/attest` already gives a signed copy for apps; a contract that
