@@ -489,8 +489,11 @@ When something goes wrong the user is never left waiting on a person:
   tab after paying is fine; the wallet's own settle call and the webhook can arrive together and get the same result.
 - **Rate limits per person:** six cash-outs an hour per SEP-10 account, thirty per address.
 - **Concurrent use:** the anchor key signs SEP-10, SEP-31, refunds and payouts. Two of those at once used to race on
-  its sequence number; every submit now rebuilds on the fresh sequence and re-signs if the ledger says `tx_bad_seq`
-  (classic and Soroban, [`web/src/lib/ramp.ts`](web/src/lib/ramp.ts)), and live CI forces the race on purpose
+  its sequence number. Every key-signed Soroban send is now rebuilt on the fresh sequence with a 45 s time bound just
+  before it goes out, and rebuilt again on `tx_bad_seq`, `TRY_AGAIN_LATER` (the queue holds one transaction per
+  account), `DUPLICATE`, or a transaction dropped from the queue (once its bound has passed it can never land, so a
+  resend cannot pay twice); classic payments resequence on `tx_bad_seq` ([`web/src/lib/ramp.ts`](web/src/lib/ramp.ts)).
+  Live CI forces the race and sends five transactions from one key at once
   ([`web/scripts/seq-race.ts`](web/scripts/seq-race.ts)).
 
 The same cash-out is a **SEP-6 withdrawal** for any Stellar wallet: `GET /sep6/withdraw?funding_method=QR_BR&dest=<PIX
