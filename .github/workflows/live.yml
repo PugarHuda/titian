@@ -20,7 +20,7 @@ jobs:
             fetch("https://friendbot.stellar.org?addr=" + kp.publicKey()).then((r) => {
               if (!r.ok) process.exit(1);
               const c = JSON.parse(require("fs").readFileSync("docs/anchor-tests.json", "utf8"));
-              c.sendingAnchorClientSecret = kp.secret();
+              c["31"].sendingAnchorClientSecret = kp.secret();
               require("fs").writeFileSync("cfg.json", JSON.stringify(c));
             });'
       - run: npx -y @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c cfg.json
