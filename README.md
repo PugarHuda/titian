@@ -23,7 +23,8 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
 5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
-6. `cargo test` in `contracts/ramp` (34 tests) includes a real Reclaim production proof.
+6. `cargo test` in `contracts/ramp` (39 tests) verifies two real Reclaim proofs, one of them made on 2026-12-20
+   against Reclaim's public attestor.
 
 ## The problem
 
@@ -82,7 +83,10 @@ digest means is trusted, so a caller could claim that the signed payment was lar
 
 The test `verifies_real_reclaim_attestor_signature` feeds the contract a **real production Reclaim proof**, signed
 by live attestor `0x2448…9072`. The proof verifies, and changing one byte of it makes verification fail. So the
-on-chain digest matches what Reclaim attestors actually sign.
+on-chain digest matches what Reclaim attestors actually sign. A second test,
+`verifies_a_fresh_proof_from_the_live_attestor`, uses a proof we made ourselves on 2026-12-20 against
+`wss://attestor.reclaimprotocol.org` (a public CoinGecko price, with our own `contextMessage`): the network's live
+signature verifies unchanged, and changing the context breaks it.
 
 ### Safety nets and trust model
 
@@ -94,14 +98,28 @@ on-chain digest matches what Reclaim attestors actually sign.
 | `dispute` / `vote` | The buyer (through the anchor), the caller or the seller freezes an open order. Both sides can attach notes on-chain (`add_evidence`: a bank reference, a payment time, a receipt's sha256). A panel of arbiters votes, and k matching votes (2 of 3 on testnet) execute. The panel can only send the order to the buyer or back to the seller, and a late valid proof still settles it. If the panel has not decided 7 days after expiry, anyone can return it to the seller, so a dispute cannot freeze liquidity forever. Open disputes, votes and notes are public at `/disputes`. Test: `panel_votes_and_slashes_the_bond`. |
 | Seller bond | Listing an offer locks a bond on top of it (5% on testnet). When the panel rules for the buyer, 10% of the order moves from the seller's bond to the buyer, capped at the bond. A seller who ignores real payments pays for it, and their "disputes lost" count shows next to every offer. |
 | Order rules per offer | Sellers set a minimum and maximum order size, and can require that every order is co-signed by the anchor (`gate`, as in ZKP2P's gating service). The anchor co-signs only after SEP-10 sign-in and a per-IP and per-account rate limit (shared across server instances in Upstash Redis), so bots cannot lock the seller's liquidity from fresh accounts. Test: `offer_rules_size_and_gate`. |
-| Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts plus juror stakes. `/stats` runs the same check live against testnet. Test: `escrow_always_backs_every_offer`. |
+| Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts plus juror stakes and the insurance pool. `/stats` runs the same check live against testnet. Test: `escrow_always_backs_every_offer`. |
 | Juror pool | Anyone with a clean record can stake USDC (`join_panel`, 10 USDC on testnet) to sit on dispute panels. Each dispute draws 3 jurors with the Soroban PRNG, in proportion to stake, never the buyer, the caller or the seller, and the standing arbiters only fill empty seats. A juror is drawn only after an hour in the pool (days in production), so nobody can join just before disputing their own order, and a ruling always needs a majority of the drawn panel. A pool juror who votes against the ruling loses 10% of their stake to the pool jurors who voted with it (Kleros-style coherence), so the honest vote is the paying one. A juror cannot withdraw the stake while on an open case. The pool holds 30 jurors, so a dispute's ledger footprint stays bounded. When it is full, a stake at least 10% higher replaces the lowest-staked juror with no open case, who is refunded. Every stake stays locked for the warmup, so cheap accounts can neither lock the pool nor flush honest jurors out of it. Test: `staked_jurors_are_drawn_for_disputes`. |
+| "I paid", without a proof (opt-in) | For rails that have no zkTLS provider yet, a seller can let an offer accept the buyer's word (`set_optimistic`, 1 hour to 7 days; 6 hours from `/sell`). The buyer's `claim_paid` starts the window, fixed at that moment. If the seller does not dispute it in time, anyone calls `finalize` and the USDC goes to the buyer. If they do, the panel decides as for any dispute. A claimed order can no longer be cancelled out from under the buyer. This is UMA's optimistic assertion, applied to one bank transfer. Test: `optimistic_claims_settle_unless_the_seller_objects`. |
+| Payee cap | At most 5 open orders can point at one payee (bank account) at a time, across all offers. One account cannot collect from many buyers at once, which is how triangulation fraud in P2P markets works. Test: `one_payee_collects_from_few_buyers_at_once`. |
+| Insurance pool | 20% of every protocol fee stays in the contract (`insurance`). The admin can pay a loss from it (`cover`), never more than it holds, and every payout is an event. `/stats` shows it in the proof of reserves. Test: `insurance_pool_pays_out_only_what_it_holds`. |
 | Cooldown for no-shows | An order that expires unpaid, or that the panel returns to the seller, is a strike on the buyer. Three strikes within 24 hours and the account cannot open orders until the window passes. Test: `buyers_who_never_pay_cool_down`. |
 | Buyer limits | A new account can reserve up to 100 USDC. Each purchase settled by a proof or by the panel adds 100, up to 1,000. A seller's manual release does not count, so a seller cannot raise a sock-puppet buyer's limit. This bounds how much liquidity one fresh account can lock without paying. |
 | Protocol fee | 0.25% of released USDC, capped at 1% in the contract. If the fee cannot be delivered (say `fee_to` loses its trustline), it is waived, so nothing the admin does can block a buyer's release. |
 | Oracle average | The ±3% band uses a time-weighted average of the last 5 Reflector records (`prices`): each price counts for as long as it was the latest. One bad tick cannot move it, and a stale record does not count as much as a fresh one. Tests: `price_band_enforced`, `reference_price_is_time_weighted`. |
 | Split server keys | The SEP-10 signing key, the HMAC key for transaction ids and the payee-sealing key are separate (`ANCHOR_SECRET`, `TITIAN_MAC_KEY`, `TITIAN_SEAL_KEY`), so leaking one does not give away the others. |
 | Parser property tests | `parse_decimal` and the JSON field reader are checked against thousands of generated inputs, with `serde_json` as the reference. Escaped values are refused rather than misread. |
+
+### Who you trust, and for what
+
+| Party | Can | Cannot |
+|---|---|---|
+| Reclaim attestors (k of n per rail) | sign that a TLS session showed a transfer | release USDC for a transfer to someone else, for another order, below the amount, older than the order, or twice |
+| The anchor (Titian's server) | reveal the payee to the buyer who reserved; rate-limit orders on gated offers; release a Trustless Work escrow (it holds the release roles, and does so after `prove_escrow`); freeze an unpaid escrow | move USDC in the Titian contract; send a Trustless Work escrow to anyone but its buyer; decide where a frozen escrow goes |
+| The admin key | add rails and set fees (capped at 1%); pay from the insurance pool | change the rules of an existing offer; take escrowed USDC |
+| The dispute panel (k of the drawn jurors) | send a frozen order to its buyer or back to its seller | send it anywhere else |
+| The seller | release by hand; dispute an order or an "I paid" | take back USDC under an open order |
+| Nobody | | stop a buyer with a valid proof from being paid |
 
 ### Sending money home: two peer-to-peer legs
 
@@ -128,11 +146,12 @@ and Titian becomes the escrow's judge:
 | signer (deploys, funds) | the seller | the USDC is theirs |
 | receiver | the buyer | gets the USDC |
 | approver, service provider, release signer, platform | the Titian anchor | acts only after the contract checked the transfer |
-| dispute resolver | the Titian arbiter | the same panel side that rules on orders |
+| dispute resolver | **the Titian contract itself** | settles a frozen escrow by rule (`resolve_escrow`), so no key decides |
 
 1. The seller deploys and funds the escrow through the Trustless Work API, then calls `register_escrow` on the
    Titian contract with the payment terms: rail, keccak(payee), currency and fiat due. The terms are keyed by the
-   seller, so nobody can register an escrow before its seller does.
+   seller, so nobody can register an escrow before its seller does. The escrow's `engagementId` is
+   `titian:<seller>`, fixed at deploy, so the escrow itself names the seller a refund may go to.
 2. The buyer pays by bank transfer and makes the claim with **`<escrow id>:<seller>` as `contextMessage`**, so a
    look-alike registration of the same escrow under another key cannot consume the proof and burn its nullifier.
 3. `prove_escrow` runs the same checks `fulfill` runs for an order (attestor signatures, provider, payee, currency,
@@ -147,8 +166,14 @@ Safeguards around the escrow:
   (the payee, amount and currency in the escrow's description) with what Titian will check (`payee_hash`,
   `fiat_due`, currency), and checks that the escrow is fully funded. If anything differs it says *do not pay*, and
   the server refuses to prove it. A seller cannot advertise 100 EUR and register 200.
-- **Unpaid after 24 hours.** With no proven transfer, anyone can freeze the escrow (`dispute-escrow`, signed by the
-  anchor as approver), and the arbiter returns it to the seller: `node web/scripts/tw-resolve.ts <escrow> seller`.
+- **Disputes settled by the contract, not a key.** The seller can ask for a refund after 24 hours unpaid: the anchor
+  freezes the escrow (`dispute-escrow`, as approver), and anyone calls `resolve_escrow(seller, escrow)`. The contract
+  reads the escrow (`get_escrow`), checks that it is the dispute resolver, that the escrow is frozen, holds USDC and
+  names this seller in its `engagementId`, then calls the escrow's `resolve_dispute` itself: everything to the buyer
+  if a transfer is proven on Titian, otherwise (after 24 hours) back to the seller. A proof that arrives after the
+  freeze still wins. Look-alike terms under another key cannot collect the refund. Tested on testnet: escrow
+  `CDSUT4Y3…` was frozen, proven and resolved by the contract (`node web/scripts/tw-e2e.ts frozen`). Test:
+  `the_contract_resolves_escrow_disputes_by_rule`.
 - **Real rails.** `/api/reclaim/start {escrow, seller}` opens a Reclaim session with `<escrow>:<seller>` as
   `contextMessage`; the callback sees an escrow id instead of an order number and runs the same settlement.
 
@@ -226,7 +251,7 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Soroban host crypto: `keccak256`, `secp256k1_recover` | zkTLS claim verification, payee hash |
 | Reflector oracle (forex feed: `prices` time-weighted average, `lastprice` fallback, `decimals`) | price band on offers and intents; `fair_price` view |
 | Stellar Asset Contract for Circle testnet USDC (`transfer`, `try_transfer`) | escrow transfers, protocol fee |
-| Trustless Work single-release escrows (REST API, XDR signed by each role) | large orders, released after `prove_escrow` (`web/src/lib/tw.ts`) |
+| Trustless Work single-release escrows (REST API, XDR signed by each role; contract-to-contract `get_escrow` and `resolve_dispute`) | large orders, released after `prove_escrow`, disputes settled by `resolve_escrow` (`web/src/lib/tw.ts`, `contracts/ramp/src/tw.rs`) |
 | SEP-1 `stellar.toml`, SEP-10 web auth, SEP-12 customer, SEP-24 interactive deposit, SEP-38 quotes | `web/src/app/.well-known`, `auth`, `kyc`, `sep24`, `sep38` |
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
