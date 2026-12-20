@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
+import { passkeyKeypair } from "@/lib/passkey";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { useT } from "./Lang";
 
@@ -22,6 +23,7 @@ export function Cashout() {
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState("");
   const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [deposit, setDeposit] = useState("");
   const [done, setDone] = useState<Done | null>(null);
@@ -64,19 +66,22 @@ export function Cashout() {
     }
   }
 
-  async function run(useWallet: boolean) {
-    setErr(""); setQuote(null); setDone(null); setDeposit("");
+  async function run(mode: "test" | "wallet" | "passkey") {
+    setErr(""); setMsg(""); setQuote(null); setDone(null); setDeposit("");
     try {
       const h = new Horizon.Server(HORIZON_URL);
       const usdc = new Asset("USDC", USDC_ISSUER);
       let account: string, sign: (xdr: string) => Promise<string>;
-      if (useWallet) {
+      if (mode === "wallet") {
         account = await connectWallet();
         sign = async (xdr) => (await signWith(account, xdr)).signedTxXdr;
       } else {
-        const kp = Keypair.random();
+        const kp = mode === "passkey" ? await passkeyKeypair() : Keypair.random();
         account = kp.publicKey();
         sign = async (xdr) => { const x = TransactionBuilder.fromXDR(xdr, PASSPHRASE); x.sign(kp); return x.toXDR(); };
+      }
+      // a new test or passkey account: Friendbot XLM, a USDC trustline and 20 USDC from the DEX
+      if (mode !== "wallet" && !(await h.loadAccount(account).then(() => true, () => false))) {
         setStep(t("Funding a test wallet with 20 USDC…"));
         if (!(await fetch(`https://friendbot.stellar.org?addr=${account}`)).ok) throw new Error("Friendbot did not fund the account, try again");
         const setup = new TransactionBuilder(await h.loadAccount(account), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
@@ -85,6 +90,7 @@ export function Cashout() {
           .setTimeout(120).build();
         await h.submitTransaction(TransactionBuilder.fromXDR(await sign(setup.toXDR()), PASSPHRASE));
       }
+      if (mode === "passkey") setMsg(t("Passkey wallet {a}: the same passkey always opens this account", { a: `${account.slice(0, 6)}…${account.slice(-4)}` }));
       setStep(t("Signing in with SEP-10…"));
       const jwt = await signIn(account, sign);
       const call = async <T,>(body: unknown): Promise<T> => {
@@ -141,8 +147,10 @@ export function Cashout() {
           <input type="checkbox" checked={withXlm} onChange={(e) => setWithXlm(e.target.checked)} />
           {t("Pay with XLM: the DEX converts, the treasury receives USDC")}
         </label>
-        <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run(false)}>{step || t("Try it with a test wallet")}</button>
-        <button type="button" className="btn wide mt" disabled={!!step} onClick={() => run(true)}>{t("Pay from my wallet")}</button>
+        <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run("test")}>{step || t("Try it with a test wallet")}</button>
+        <button type="button" className="btn wide mt" disabled={!!step} onClick={() => run("wallet")}>{t("Pay from my wallet")}</button>
+        <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run("passkey")}>{t("Use a passkey instead of a wallet")}</button>
+        {msg && <p className="note" role="status">{msg}</p>}
         {err && <p className="err" role="alert">{err}</p>}
         <ol className="checks mt" aria-live="polite">
           {quote && <li className="yes"><b>{t("Quote (Gaian)")}</b> {quote.usdc} USDC → {quote.fiat} {quote.fiatCurrency}{who ? ` · ${who.merchantName ?? who.beneficiaryName ?? who.name ?? (who.isValid ? t("valid QR") : "")}` : ""} · memo {quote.memo}</li>}
