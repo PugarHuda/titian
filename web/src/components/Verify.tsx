@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { keccak256, toUtf8Bytes, verifyMessage } from "ethers";
 import { readClient } from "@/lib/ramp";
+import { useT } from "./Lang";
 
 type Claim = { provider: string; parameters: string; context: string; owner: string; timestampS: number; epoch: number };
 type Check = { ok: boolean; text: string };
@@ -22,6 +23,7 @@ function parse(raw: string): { claim: Claim; signatures: string[] } {
 }
 
 export function Verify() {
+  const t = useT();
   const [raw, setRaw] = useState("");
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [fields, setFields] = useState<Record<string, string> | null>(null);
@@ -36,8 +38,8 @@ export function Verify() {
       const identifier = keccak256(toUtf8Bytes(`${claim.provider}\n${claim.parameters}\n${claim.context}`)).toLowerCase();
       const message = `${identifier}\n${claim.owner.toLowerCase()}\n${claim.timestampS}\n${claim.epoch}`;
       const signers = signatures.map((s) => verifyMessage(message, s).toLowerCase());
-      out.push({ ok: true, text: `Claim hash rebuilt: ${identifier.slice(0, 18)}…` });
-      out.push({ ok: true, text: `Signed by ${signers.join(", ")} (EIP-191, secp256k1)` });
+      out.push({ ok: true, text: t("Claim hash rebuilt: {h}…", { h: identifier.slice(0, 18) }) });
+      out.push({ ok: true, text: t("Signed by {s} (EIP-191, secp256k1)", { s: signers.join(", ") }) });
       const ctx = JSON.parse(claim.context);
       setFields({ order: ctx.contextMessage, ...ctx.extractedParameters, providerHash: ctx.providerHash });
       // which rail registered on the contract trusts this signer and this recipe?
@@ -51,11 +53,11 @@ export function Verify() {
         if (signers.every((s) => atts.includes(s)) && hash === String(ctx.providerHash).toLowerCase()) matched = name;
       }
       out.push(matched
-        ? { ok: true, text: `Signer and recipe match the "${matched}" rail registered on the Titian contract` }
-        : { ok: false, text: "No rail on the Titian contract trusts this signer with this recipe: the contract would refuse it" });
+        ? { ok: true, text: t("Signer and recipe match the \"{r}\" rail registered on the Titian contract", { r: matched }) }
+        : { ok: false, text: t("No rail on the Titian contract trusts this signer with this recipe: the contract would refuse it") });
       out.push(ctx.contextMessage
-        ? { ok: true, text: `Bound to order #${ctx.contextMessage} on the contract it was made for: it cannot settle any other order` }
-        : { ok: false, text: "No order id in the claim: the contract would refuse it" });
+        ? { ok: true, text: t("Bound to order #{id} on the contract it was made for: it cannot settle any other order", { id: ctx.contextMessage }) }
+        : { ok: false, text: t("No order id in the claim: the contract would refuse it") });
     } catch (e) {
       out.push({ ok: false, text: (e as Error).message });
     }
@@ -72,13 +74,13 @@ export function Verify() {
   return (
     <div className="two">
       <section className="panel">
-        <label htmlFor="claim" style={{ display: "block", marginBottom: 8 }}>Reclaim claim (JSON)</label>
+        <label htmlFor="claim" style={{ display: "block", marginBottom: 8 }}>{t("Reclaim claim (JSON)")}</label>
         <textarea id="claim" rows={10} style={{ display: "block", width: "100%", boxSizing: "border-box", font: "12px/1.4 ui-monospace, Consolas, monospace" }} value={raw} onChange={(e) => setRaw(e.target.value)} placeholder='{"claim": {"provider": "http", "parameters": "…", "context": "…", …}, "signature": "0x…"}' />
         <div className="actions">
-          <button className="btn light" disabled={busy || !raw.trim()} onClick={() => run()}>{busy ? "Checking…" : "Verify"}</button>
-          <button className="btn ghost" disabled={busy} onClick={example}>Try the real PayPal proof</button>
+          <button className="btn light" disabled={busy || !raw.trim()} onClick={() => run()}>{t(busy ? "Checking…" : "Verify")}</button>
+          <button className="btn ghost" disabled={busy} onClick={example}>{t("Try the real PayPal proof")}</button>
         </div>
-        <p className="note">The example is the PayPal sandbox payment that settled order #7 on contract v1.3.1, the app&apos;s contract until 2026-12-20; the v1.4 contract trusts the same PayPal rail.</p>
+        <p className="note">{t("The example is the PayPal sandbox payment that settled order #7 on contract v1.3.1, the app's contract until 2026-12-20; the v1.4 contract trusts the same PayPal rail.")}</p>
         {checks && (
           <ul className="checks" role="status">
             {checks.map((c, k) => <li key={k} className={c.ok ? "yes" : "no"}>{c.text}</li>)}
@@ -86,16 +88,15 @@ export function Verify() {
         )}
       </section>
       <section className="panel light">
-        <h2>What the attestor signed</h2>
-        {!fields && <p className="sub">The claim&apos;s fields appear here.</p>}
+        <h2>{t("What the attestor signed")}</h2>
+        {!fields && <p className="sub">{t("The claim's fields appear here.")}</p>}
         {fields && (
           <table className="kv" style={{ fontSize: "0.85rem", wordBreak: "break-all" }}>
             <tbody>{Object.entries(fields).map(([k, v]) => <tr key={k}><td>{k}</td><td><code>{String(v)}</code></td></tr>)}</tbody>
           </table>
         )}
         <p className="note">
-          On-chain the contract also checks the amount against the order, the payee against the seller&apos;s hashed account, the
-          time against the order&apos;s creation, and that the payment id was never used before.
+          {t("On-chain the contract also checks the amount against the order, the payee against the seller's hashed account, the time against the order's creation, and that the payment id was never used before.")}
         </p>
       </section>
     </div>

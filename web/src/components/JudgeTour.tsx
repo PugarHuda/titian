@@ -149,11 +149,11 @@ export function JudgeTour() {
         {rows.map((r, k) => (
           <li key={k} className={r.ok === false ? "no" : r.ok ? "yes" : undefined}>
             <b>{t(r.title)}</b> {r.text}{" "}
-            {r.link && <a href={r.link[0]} target="_blank" rel="noreferrer">{r.link[1]}</a>}
+            {r.link && <a href={r.link[0]} target="_blank" rel="noreferrer">{t(r.link[1])}</a>}
           </li>
         ))}
       </ol>
-      {busy && <p className="note">Each step waits for Stellar testnet; the whole tour takes about two minutes.</p>}
+      {busy && <p className="note">{t("Each step waits for Stellar testnet; the whole tour takes about two minutes.")}</p>}
       {err && <p className="err" role="alert">{err}</p>}
     </section>
   );
