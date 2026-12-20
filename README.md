@@ -345,7 +345,10 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
     count.
   - `node web/scripts/paypal.ts prove <order> <transaction id>` reads the buyer's session cookies from their own Chrome
     over the DevTools protocol, never printing or storing them. It runs the claim through the attestor with the order
-    id as `contextMessage`, then calls `fulfill`.
+    id as `contextMessage`, then hands the proof to the public relay, which calls `fulfill`. It needs no Titian
+    secret and runs from a fresh clone (Node 23.6+, Chrome with remote debugging on, on Windows, macOS or Linux):
+    `cd web && npm ci && npm i --no-save @reclaimprotocol/agent@0.2.17 && node scripts/paypal.ts prove <order> <id>`.
+    The buy page shows the same command for the open order.
   - It is a script rather than a button because Reclaim's hosted verification flow sets its own context for builder
     providers.
   - Real PayPal works the same way with `www.paypal.com` in the recipe. Chargebacks are the seller's risk there, as

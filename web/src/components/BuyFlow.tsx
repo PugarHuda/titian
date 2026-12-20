@@ -500,7 +500,15 @@ export function BuyFlow({
                     Send <b>{intent.fiatDue} USD</b> from your PayPal sandbox account (Goods and services) to the address above, then prove
                     it with Reclaim&apos;s public attestor from a browser that is logged in to sandbox.paypal.com:
                   </p>
-                  <code>node web/scripts/paypal.ts prove {String(intent.intentId)} &lt;PayPal transaction id&gt;</code>
+                  <ol className="steps-mini">
+                    <li>In Chrome, open <code>chrome://inspect/#remote-debugging</code> and turn remote debugging on (the script reads your sandbox session from it; nothing is sent to Titian but the signed proof).</li>
+                    <li>Run, with Node 23.6+ and your PayPal transaction id:</li>
+                  </ol>
+                  <code style={{ display: "block", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                    git clone https://github.com/PugarHuda/titian &amp;&amp; cd titian/web &amp;&amp; npm ci &amp;&amp; npm i --no-save @reclaimprotocol/agent@0.2.17 &amp;&amp; node scripts/paypal.ts prove {String(intent.intentId)} &lt;PayPal transaction id&gt;
+                  </code>
+                  <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(`git clone https://github.com/PugarHuda/titian && cd titian/web && npm ci && npm i --no-save @reclaimprotocol/agent@0.2.17 && node scripts/paypal.ts prove ${intent.intentId} `)}>Copy the command</button>
+                  <p>The proof goes to the public relay, which can only pass it to the contract: the contract checks the attestor&apos;s signature, the amount, the payee and this order&apos;s id itself. A finished proof can be re-checked on <a href="/verify">/verify</a>.</p>
                   <button type="button" className="btn light wide mt" disabled={!!busy} onClick={() => { setBusy("prove"); watchUntilSettled(intent.intentId); }}>
                     {busy === "prove" ? t("Waiting for your Reclaim proof…") : "I've run it: wait for the contract"}
                   </button>

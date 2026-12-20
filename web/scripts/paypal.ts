@@ -14,7 +14,7 @@
 // attestor itself never sees them (TLS records holding them are redacted). The claim context
 // carries the intent id, so the proof can settle that order and no other.
 //
-// The attestor packages come from the Reclaim MCP's npx cache (RECLAIM_PKGS overrides it).
+// Needs Node 23.6+ and Reclaim's client: `npm i --no-save @reclaimprotocol/agent@0.2.17`.
 // ponytail: not a web dependency, it is only needed here. Move into the buy flow once Reclaim's
 // verification client can set our context for a builder provider.
 import fs from "node:fs";
@@ -61,8 +61,16 @@ export const PARAMS = {
   ],
 };
 
+// Reclaim's client, from node_modules (`npm i --no-save @reclaimprotocol/agent@0.2.17`, which brings
+// attestor-core), else from RECLAIM_PKGS or the Reclaim MCP's npx cache
 const pkgs = process.env.RECLAIM_PKGS ?? `${process.env.LOCALAPPDATA}/npm-cache/_npx/9408b9bbc75f2757/node_modules/@reclaimprotocol/`;
-const core = await import(pathToFileURL(pkgs + "attestor-core/lib/index.js").href);
+const load = (name: string, file: string) =>
+  (process.env.RECLAIM_PKGS ? Promise.reject() : import(`@reclaimprotocol/${name}`)).catch(() =>
+    import(pathToFileURL(pkgs + file).href).catch(() => {
+      throw new Error("install Reclaim's client first: npm i --no-save @reclaimprotocol/agent@0.2.17");
+    }),
+  );
+const core = await load("attestor-core", "attestor-core/lib/index.js");
 const [cmd, intentArg, txId] = process.argv.slice(2);
 
 if (cmd === "hash") {
@@ -83,7 +91,7 @@ if (cmd === "hash") {
     paidAt: d.timeCreatedInISO,
   };
   console.log("payment", paramValues, d.status, d.moneyFlowDirection);
-  const agent = await import(pathToFileURL(pkgs + "agent/lib/proof/index.js").href);
+  const agent = await load("agent/proof", "agent/lib/proof/index.js");
   agent.ensureAttestorCrypto();
   await agent.ensureZkFiles();
   const res = await core.createClaimOnAttestor({
@@ -119,7 +127,16 @@ if (cmd === "hash") {
 
 /** Cookie header Chrome would send to www.sandbox.paypal.com, read over CDP. */
 async function sandboxCookies(): Promise<string> {
-  const port = fs.readFileSync(`${process.env.LOCALAPPDATA}/Google/Chrome/User Data/DevToolsActivePort`, "utf8").split("\n");
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
+  const dirs = [
+    process.env.CHROME_USER_DATA,
+    `${process.env.LOCALAPPDATA}/Google/Chrome/User Data`, // Windows
+    `${home}/Library/Application Support/Google/Chrome`, // macOS
+    `${home}/.config/google-chrome`, // Linux
+  ].filter(Boolean);
+  const file = dirs.map((d) => `${d}/DevToolsActivePort`).find((f) => fs.existsSync(f));
+  if (!file) throw new Error("Chrome's remote debugging is off: turn it on at chrome://inspect/#remote-debugging (or set CHROME_USER_DATA)");
+  const port = fs.readFileSync(file, "utf8").split("\n");
   const ws = new WebSocket(`ws://127.0.0.1:${port[0].trim()}${port[1].trim()}`);
   await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
   const reply = new Promise<{ result: { cookies: { name: string; value: string; domain: string; path: string; expires: number }[] } }>((ok) => (ws.onmessage = (m) => ok(JSON.parse(String(m.data)))));
