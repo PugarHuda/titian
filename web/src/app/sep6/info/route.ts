@@ -1,5 +1,6 @@
 import { json } from "@/lib/http";
 import { METHODS } from "@/lib/sep6";
+import { QR_METHODS } from "@/lib/treasury";
 
 const methods = Object.keys(METHODS);
 export const GET = () =>
@@ -7,8 +8,13 @@ export const GET = () =>
     deposit: { USDC: { enabled: true, authentication_required: true, min_amount: 1, max_amount: 1000, funding_methods: methods } },
     withdraw: {
       USDC: {
-        enabled: true, authentication_required: true, min_amount: 1, max_amount: 1000, funding_methods: methods,
-        types: Object.fromEntries(methods.map((m) => [m, { fields: { dest: { description: `your ${METHODS[m]} account that buyers pay` } } }])),
+        enabled: true, authentication_required: true, min_amount: 1, max_amount: 1000, funding_methods: [...methods, ...Object.keys(QR_METHODS)],
+        types: {
+          ...Object.fromEntries(methods.map((m) => [m, { fields: { dest: { description: `your ${METHODS[m]} account that buyers pay` } } }])),
+          // paid by the anchor through Gaian, out of its Fystack treasury
+          QR_BR: { fields: { dest: { description: "a PIX QR code (copy-and-paste text)" }, dest_extra: { description: "the amount in BRL", optional: true } } },
+          QR_VN: { fields: { dest: { description: "a VietQR code (text)" }, dest_extra: { description: "the amount in VND", optional: true } } },
+        },
       },
     },
     "deposit-exchange": { USDC: { enabled: false } },

@@ -29,6 +29,7 @@ const post = async (body: unknown) => {
   if (r.error) throw new Error(r.error);
   return r;
 };
+const QR = "00020126380014br.gov.bcb.pix0116test@example.com520400005303986540525.005802BR5913FULANO DE TAL6009SAO PAULO62070503***6304EC18";
 const q = await post({ action: "quote", country: "BR" });
 console.log("quote:", q.usdc, "USDC for", q.fiat, q.fiatCurrency, "| beneficiary:", JSON.stringify(q.beneficiary).slice(0, 160));
 const pay = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
@@ -41,3 +42,25 @@ console.log("into the treasury:", q.to, sent.hash);
 const s = await post({ action: "settle", memo: q.memo, hash: sent.hash });
 console.log("fystack deposit:", s.deposit.status, "| gaian:", s.gaian.statusLabel, s.payment, "| refill:", JSON.stringify(s.refill));
 if (s.gaian.statusLabel !== "completed") process.exit(1);
+
+// The same through SEP-6, as any wallet would: GET /withdraw?funding_method=QR_BR, then pay it
+// with XLM (a path payment: the DEX converts, the treasury receives exactly the USDC), then poll.
+const S6 = toml.match(/TRANSFER_SERVER = "([^"]+)"/)![1];
+const h6 = { authorization: `Bearer ${jwt}` };
+const w = await (await fetch(`${S6}/withdraw?asset_code=USDC&funding_method=QR_BR&dest=${encodeURIComponent(QR)}&dest_extra=25`, { headers: h6 })).json();
+if (!w.id) throw new Error(`SEP-6 QR withdraw: ${JSON.stringify(w)}`);
+const due = String(w.extra_info.message).match(/Send ([\d.]+) USDC/)![1];
+console.log("sep-6 qr:", w.id, w.account_id, w.memo, due, "USDC");
+const x = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+  .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "500", destination: w.account_id, destAsset: USDC, destAmount: due }))
+  .addMemo(Memo.text(w.memo))
+  .setTimeout(60).build();
+x.sign(kp);
+console.log("paid with XLM:", (await horizon.submitTransaction(x)).hash);
+let st = { status: "" , message: "" };
+for (let n = 0; n < 30 && !["completed", "refunded", "error"].includes(st.status); n++) {
+  await new Promise((r) => setTimeout(r, 4000));
+  st = (await (await fetch(`${S6}/transaction?id=${w.id}`, { headers: h6 })).json()).transaction;
+}
+console.log("sep-6 status:", st.status, "|", st.message);
+if (st.status !== "completed") process.exit(1);

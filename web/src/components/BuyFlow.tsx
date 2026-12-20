@@ -573,6 +573,11 @@ export function BuyFlow({
                   <a href={`${EXPERT}/tx/${result.hash}`} target="_blank" rel="noreferrer" className="dot">{t("See the settlement on Stellar Expert")}</a>
                 </p>
               )}
+              {!intent.onward && (
+                <p className="mt">
+                  <a href="/cashout" className="btn light">{t("Spend it at a shop: pay a PIX or VietQR code")}</a>
+                </p>
+              )}
               {result?.context && (
                 <details>
                   <summary>{t("Show the signed transfer record")}</summary>

@@ -9,8 +9,9 @@ import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { useT } from "./Lang";
 
 type Quote = { to: string; memo: string; usdc: string; fiat: string; fiatCurrency: string; rate?: number; beneficiary?: Record<string, unknown> };
-type Done = { payment: string; orderId: string; usdc: string; deposit: { status: string }; gaian: { statusLabel: string }; refill: { status: string; auto_approved?: boolean; error?: string } };
-type Treasury = { address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }> };
+type Refill = { id?: string; status: string; auto_approved?: boolean; error?: string; last_event?: { event: string; hash?: string } };
+type Done = { memo: string; status: string; via?: string; payment?: string; orderId?: string; usdc?: string; fiat?: string; fiatCurrency?: string; deposit: { status: string }; gaian?: { statusLabel: string }; refill?: Refill; refunded?: string; refund?: string; reason?: string };
+type Treasury = { reserves: { payload: string; signer: string; signature: string }; address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }> };
 
 const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND" } as const;
 
@@ -25,7 +26,43 @@ export function Cashout() {
   const [deposit, setDeposit] = useState("");
   const [done, setDone] = useState<Done | null>(null);
   const [tr, setTr] = useState<Treasury | null>(null);
+  const [withXlm, setWithXlm] = useState(false);
+  const [history, setHistory] = useState<Done[]>([]);
   useEffect(() => { fetch("/api/treasury").then((r) => r.json()).then((j) => !j.error && setTr(j)).catch(() => {}); }, [done]);
+  // the refill is the treasury's own step: follow it until Fystack's MPC signers have sent it
+  useEffect(() => {
+    if (!done?.refill?.id || ["SUCCESS", "FAILED", "CANCELLED"].includes(done.refill.status)) return;
+    const t = setTimeout(() => fetch(`/api/cashout?memo=${done.memo}`).then((r) => r.json()).then((j) => !j.error && setDone(j)), 4000);
+    return () => clearTimeout(t);
+  }, [done]);
+
+  async function scan() {
+    setErr("");
+    try {
+      // native QR decoding (Chrome, Edge, Android); no library
+      const Detector = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => { detect: (s: ImageBitmapSource) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
+      if (!Detector) throw new Error(t("This browser cannot read QR codes: paste the code text instead"));
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const v = document.createElement("video");
+      v.srcObject = stream; v.muted = true; v.playsInline = true;
+      await v.play();
+      const d = new Detector({ formats: ["qr_code"] });
+      setStep(t("Point the camera at the QR code…"));
+      try {
+        for (let n = 0; n < 150; n++) {
+          const [hit] = await d.detect(v);
+          if (hit?.rawValue) { setQr(hit.rawValue); return; }
+          await new Promise((x) => setTimeout(x, 200));
+        }
+        throw new Error(t("No QR code seen in 30 seconds"));
+      } finally {
+        stream.getTracks().forEach((x) => x.stop());
+        setStep("");
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function run(useWallet: boolean) {
     setErr(""); setQuote(null); setDone(null); setDeposit("");
@@ -59,14 +96,19 @@ export function Cashout() {
       const q = await call<Quote>({ action: "quote", country, ...(qr.trim() ? { qr: qr.trim() } : {}), ...(amount ? { amount: Number(amount) } : {}) });
       setQuote(q);
       setStep(t("Sending {n} USDC to the Fystack treasury…", { n: q.usdc }));
+      // with XLM: a path payment, the DEX converts and the treasury still receives exactly q.usdc
+      const op = withXlm
+        ? Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "1000", destination: q.to, destAsset: usdc, destAmount: q.usdc })
+        : Operation.payment({ destination: q.to, asset: usdc, amount: q.usdc });
       const pay = new TransactionBuilder(await h.loadAccount(account), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
-        .addOperation(Operation.payment({ destination: q.to, asset: usdc, amount: q.usdc }))
+        .addOperation(op)
         .addMemo(Memo.text(q.memo))
         .setTimeout(120).build();
       const sent = await h.submitTransaction(TransactionBuilder.fromXDR(await sign(pay.toXDR()), PASSPHRASE));
       setDeposit(sent.hash);
       setStep(t("The anchor is paying the QR through Gaian…"));
       setDone(await call<Done>({ action: "settle", memo: q.memo, hash: sent.hash }));
+      fetch(`/api/cashout?account=${account}`).then((r) => r.json()).then((j) => j.cashouts && setHistory(j.cashouts)).catch(() => {});
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -89,25 +131,39 @@ export function Cashout() {
         <div className="field">
           <label htmlFor="co-qr">{t("QR code text (empty: {s})", { s: SAMPLE[country] })}</label>
           <textarea id="co-qr" rows={3} value={qr} onChange={(e) => setQr(e.target.value)} placeholder="000201…" />
+          <button type="button" className="btn light" disabled={!!step} onClick={scan}>{t("Scan with the camera")}</button>
         </div>
         <div className="field">
           <label htmlFor="co-amt">{t("Amount in {c} (empty: the sample amount)", { c: country === "BR" ? "BRL" : "VND" })}</label>
           <input id="co-amt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} />
         </div>
+        <label className="mt" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={withXlm} onChange={(e) => setWithXlm(e.target.checked)} />
+          {t("Pay with XLM: the DEX converts, the treasury receives USDC")}
+        </label>
         <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run(false)}>{step || t("Try it with a test wallet")}</button>
         <button type="button" className="btn wide mt" disabled={!!step} onClick={() => run(true)}>{t("Pay from my wallet")}</button>
         {err && <p className="err" role="alert">{err}</p>}
         <ol className="checks mt" aria-live="polite">
           {quote && <li className="yes"><b>{t("Quote (Gaian)")}</b> {quote.usdc} USDC → {quote.fiat} {quote.fiatCurrency}{who ? ` · ${who.merchantName ?? who.beneficiaryName ?? who.name ?? (who.isValid ? t("valid QR") : "")}` : ""} · memo {quote.memo}</li>}
           {deposit && <li className="yes"><b>{t("Into the treasury (Fystack MPC)")}</b> {quote?.to.slice(0, 6)}… <a href={`${EXPERT}/tx/${deposit}`} target="_blank" rel="noreferrer">{t("deposit")}</a></li>}
-          {done && <li className={done.gaian.statusLabel === "completed" ? "yes" : "no"}><b>{t("Paid out (Gaian)")}</b> {done.usdc} USDC, {done.gaian.statusLabel} · Fystack: {done.deposit.status} <a href={`${EXPERT}/tx/${done.payment}`} target="_blank" rel="noreferrer">{t("payment")}</a></li>}
-          {done && <li className={done.refill.error ? "no" : "yes"}><b>{t("Treasury refill (Fystack policy)")}</b> {done.refill.error ?? (done.refill.auto_approved ? t("approved by policy") : done.refill.status.replaceAll("_", " ").toLowerCase())}</li>}
+          {done?.via && done.via !== "USDC" && <li className="yes"><b>{t("Paid with")}</b> {done.via}</li>}
+          {done?.gaian && done.payment && <li className={done.gaian.statusLabel === "completed" ? "yes" : "no"}><b>{t("Paid out (Gaian)")}</b> {done.usdc ?? ""} USDC, {done.gaian.statusLabel} · Fystack: {done.deposit.status} <a href={`${EXPERT}/tx/${done.payment}`} target="_blank" rel="noreferrer">{t("payment")}</a></li>}
+          {done?.refund && <li className="yes"><b>{t("Refunded")}</b> {done.refunded} USDC · {done.reason} <a href={`${EXPERT}/tx/${done.refund}`} target="_blank" rel="noreferrer">{t("refund")}</a></li>}
+          {done?.refill && <li className={done.refill.error ? "no" : "yes"}><b>{t("Treasury refill (Fystack policy)")}</b> {done.refill.error ?? `${done.refill.auto_approved ? t("approved by policy") + " · " : ""}${done.refill.status.replaceAll("_", " ").toLowerCase()}`}{done.refill.last_event?.hash && <> <a href={`${EXPERT}/tx/${done.refill.last_event.hash}`} target="_blank" rel="noreferrer">tx</a></>}</li>}
         </ol>
+        {history.length > 1 && (
+          <>
+            <h3 className="mt">{t("Your cash-outs")}</h3>
+            <ul className="checks">{history.map((x) => <li key={x.memo}>{x.memo} · {x.status} · {x.fiat ? `${x.fiat} ${x.fiatCurrency}` : `${x.refunded} USDC ${t("refunded")}`}</li>)}</ul>
+          </>
+        )}
       </div>
       <div className="panel">
         <h2>{t("The anchor's treasury")}</h2>
         {!tr ? <p className="note">{t("Loading the Fystack treasury…")}</p> : (
           <>
+            <p className="note"><b>{t("Proof of reserves")}</b>: {(() => { const r = JSON.parse(tr.reserves.payload); return `${r.total_on_ledger} USDC ${t("on the ledger")} (${t("treasury")} ${r.treasury.on_ledger}, ${t("hot float")} ${r.hot_float.on_ledger})${r.treasury.fystack_lag ? ` · ${t("Fystack index lag")} ${r.treasury.fystack_lag}` : ""}`; })()} · <a href="/api/treasury" target="_blank" rel="noreferrer">{t("signed by the anchor")}</a> · <a href="/api/treasury?check=policy" target="_blank" rel="noreferrer">{t("policy check")}</a></p>
             <p className="note">{tr.custody}. <a href={`${EXPERT}/account/${tr.address}`} target="_blank" rel="noreferrer">{tr.address.slice(0, 6)}…{tr.address.slice(-4)}</a></p>
             <ul className="checks">
               {tr.balances.map((b) => <li key={b.asset}><b>{b.asset}</b> {b.balance}{Number(b.onHold) > 0 ? ` (${b.onHold} ${t("held for refills awaiting approval")})` : ""}</li>)}

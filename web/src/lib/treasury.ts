@@ -11,13 +11,14 @@
 //
 // The user's USDC therefore sits in MPC custody, not in a hot key, from the moment it arrives;
 // the hot key only ever holds one float, which the treasury tops up under a written policy.
-import { Horizon, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, BASE_FEE, Horizon, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
-import { fy, fystackReady, withdraw } from "./fystack.ts";
+import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
 import { call, gaianReady, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
 import { kv } from "./http.ts";
+import POLICY from "./fystack-policy.json" with { type: "json" };
 
 export const USDC_ASSET = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b"; // Fystack's id for Circle testnet USDC
 export const treasuryWallet = () => process.env.FYSTACK_TREASURY ?? "";
@@ -36,6 +37,8 @@ const key = (memo: string) => `titian:cashout:${memo}`;
  *  the payout (the quote lives 120 s); any change stays in the treasury as the anchor's fee. */
 export async function quoteCashout(account: string, qr: string, amount: number, country: string) {
   const anchor = anchorKeypair().publicKey();
+  // an account Fystack's KYT screening rejected (webhook kyt.*) cannot cash out
+  if ((await kv([["GET", `titian:kyt:flag:${account}`]]))?.[0]) throw new Error("this account was flagged by the treasury's transaction screening");
   const userId = await userFor(anchor, country);
   await waitApproved(userId, country);
   const [beneficiary, q] = await Promise.all([
@@ -43,6 +46,9 @@ export async function quoteCashout(account: string, qr: string, amount: number, 
     gaianQuote(qr, amount, country, userId, anchor),
   ]);
   const usdc = (Math.ceil(Number(q.cryptoAmount) * 1.01 * 1e7) / 1e7).toFixed(7);
+  // The hot account pays Gaian before the treasury refills it: never take USDC it cannot pay out.
+  const float = await hotFloat();
+  if (float < Number(q.cryptoAmount) + 1) throw new Error(`the anchor's payout float is ${float.toFixed(2)} USDC, too low for this QR right now; the treasury refills it after each payout, try again in a minute`);
   const memo = `tq-${randomBytes(6).toString("hex")}`;
   const p: Pending = { account, qr, amount, country, usdc, memo, to: await treasuryAddress() };
   await kv([["SET", key(memo), JSON.stringify(p), "EX", "3600"]]);
@@ -56,15 +62,24 @@ async function gaianQuote(qr: string, amount: number, country: string, userId: s
   return { cryptoAmount: String(cryptoAmount), fiatAmount: q.fiatAmount, fiatCurrency: q.fiatCurrency, exchangeRate: q.exchangeRate, protocolFeeUsd: q.protocolFeeUsd };
 }
 
-/** The user's payment, checked on the ledger: from them, to the treasury, in USDC, with the memo. */
+/** USDC in the anchor's hot account, the float Gaian payouts come out of. */
+export async function hotFloat(): Promise<number> {
+  const a = await new Horizon.Server(HORIZON_URL).loadAccount(anchorKeypair().publicKey());
+  return Number(a.balances.find((b) => "asset_code" in b && b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER)?.balance ?? 0);
+}
+
+/** The user's payment, checked on the ledger: from them, to the treasury, arriving as USDC, with
+ *  the memo. A path payment counts too: a wallet holding only XLM can pay, the DEX converts, and
+ *  the treasury still receives exactly the USDC. */
 async function paidIn(p: Pending, hash: string) {
   const h = new Horizon.Server(HORIZON_URL);
   const tx = await h.transactions().transaction(hash).call();
   if (!tx.successful || tx.memo !== p.memo) throw new Error("that transaction does not carry this cash-out's memo");
   const ops = await h.operations().forTransaction(hash).call();
-  const pay = ops.records.find((o) => o.type === "payment" && o.from === p.account && o.to === p.to && o.asset_code === "USDC" && o.asset_issuer === USDC_ISSUER) as Horizon.ServerApi.PaymentOperationRecord | undefined;
+  type Op = { type: string; from?: string; to?: string; asset_code?: string; asset_issuer?: string; amount?: string; source_asset_type?: string; source_amount?: string };
+  const pay = (ops.records as unknown as Op[]).find((o) => ["payment", "path_payment_strict_receive", "path_payment_strict_send"].includes(o.type) && o.from === p.account && o.to === p.to && o.asset_code === "USDC" && o.asset_issuer === USDC_ISSUER);
   if (!pay || Number(pay.amount) < Number(p.usdc)) throw new Error(`send at least ${p.usdc} USDC from your account to ${p.to}`);
-  return pay.amount;
+  return { amount: pay.amount!, via: pay.type === "payment" ? "USDC" : `${pay.source_amount} ${pay.source_asset_type === "native" ? "XLM" : "other asset"} through the DEX` };
 }
 
 /** Fystack's own record of the deposit (its indexer, or the deposit.confirmed webhook). The
@@ -100,29 +115,83 @@ export async function settleCashout(memo: string, hash: string) {
   }
 }
 
+type Refill = { id?: string; status: string; auto_approved?: boolean; error?: string };
+
+/** The treasury tops the hot account up by `amount`, under Fystack's policy; one request per
+ *  cash-out step (the idempotency key), so a retried settle cannot refill twice. */
+async function refillHot(amount: string, tag: string, note: string): Promise<Refill> {
+  try {
+    const w = await withdraw(treasuryWallet(), USDC_ASSET, amount, anchorKeypair().publicKey(), note, uuidOf(tag));
+    return { id: w.withdrawal.id, status: w.withdrawal.status, auto_approved: w.auto_approved };
+  } catch (e) {
+    return { status: "denied", error: (e as Error).message };
+  }
+}
+
+/** A cash-out that cannot be paid out is refunded at once from the hot account (the user does not
+ *  wait for anyone), and the treasury then refills the hot account under the same policy. */
+async function refund(p: Pending, memo: string, amount: string, why: string) {
+  const kp = anchorKeypair();
+  const h = new Horizon.Server(HORIZON_URL);
+  const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+    .addOperation(Operation.payment({ destination: p.account, asset: new Asset("USDC", USDC_ISSUER), amount }))
+    .addMemo(Memo.text(`refund ${memo}`.slice(0, 28)))
+    .setTimeout(60).build();
+  tx.sign(kp);
+  const sent = await h.submitTransaction(tx);
+  const refill = await refillHot(amount, `${memo}:refund`, `Titian refill after refunding cash-out ${memo}: ${why}`.slice(0, 200));
+  return { refunded: amount, refund: sent.hash, reason: why, refill };
+}
+
 async function payOut(p: Pending, memo: string, hash: string) {
   const received = await paidIn(p, hash);
   const deposit = await credited(hash);
+  const base = { memo, account: p.account, received: received.amount, via: received.via, deposit: { id: deposit.id, status: deposit.status }, deposited: hash };
+  const finish = async (out: object) => {
+    await kv([["SET", `${key(memo)}:done`, JSON.stringify(out), "EX", String(30 * 86400)], ["LPUSH", `titian:cashouts:${p.account}`, memo], ["LTRIM", `titian:cashouts:${p.account}`, "0", "49"]]);
+    return out;
+  };
 
   // The hot account pays Gaian: the order's own XDR, memo included, signed by the anchor.
   const kp = anchorKeypair();
-  const o = await orderQr(kp.publicKey(), p.qr, p.amount, p.country);
-  const tx = TransactionBuilder.fromXDR(o.xdr, PASSPHRASE);
-  tx.sign(kp);
-  const sent = await new Horizon.Server(HORIZON_URL).submitTransaction(tx);
-  const gaian = await settleQr(o.orderId, sent.hash);
-
-  // Then the treasury refills the hot account by what it paid, under Fystack's policy.
-  let refill: { id?: string; status: string; auto_approved?: boolean; error?: string };
+  let o: Awaited<ReturnType<typeof orderQr>>, sent: { hash: string };
   try {
-    const w = await withdraw(treasuryWallet(), USDC_ASSET, o.usdc, kp.publicKey(), `Titian refill for cash-out ${memo} (Gaian order ${o.orderId})`, uuidOf(memo));
-    refill = { id: w.withdrawal.id, status: w.withdrawal.status, auto_approved: w.auto_approved };
+    o = await orderQr(kp.publicKey(), p.qr, p.amount, p.country);
+    const tx = TransactionBuilder.fromXDR(o.xdr, PASSPHRASE);
+    tx.sign(kp);
+    sent = await new Horizon.Server(HORIZON_URL).submitTransaction(tx);
   } catch (e) {
-    refill = { status: "denied", error: (e as Error).message };
+    // nothing left the hot account: give the user their USDC back
+    return finish({ ...base, status: "refunded", ...(await refund(p, memo, received.amount, `Gaian could not take the order: ${(e as Error).message}`)) });
   }
-  const out = { memo, received, deposit: { id: deposit.id, status: deposit.status }, payment: sent.hash, orderId: o.orderId, usdc: o.usdc, fiat: o.fiat, fiatCurrency: o.fiatCurrency, gaian, refill };
-  await kv([["SET", `${key(memo)}:done`, JSON.stringify(out), "EX", String(30 * 86400)]]);
+  const gaian = await settleQr(o.orderId, sent.hash);
+  if (gaian.statusLabel === "failed" || gaian.statusLabel === "refunded") {
+    // Gaian sends a failed order's USDC back to the anchor; the anchor refunds the user now
+    return finish({ ...base, status: "refunded", payment: sent.hash, orderId: o.orderId, gaian, ...(await refund(p, memo, received.amount, `Gaian reported the payout ${gaian.statusLabel}`)) });
+  }
+  const refill = await refillHot(o.usdc, memo, `Titian refill for cash-out ${memo} (Gaian order ${o.orderId})`);
+  return finish({ ...base, status: gaian.statusLabel === "completed" ? "paid" : "processing", payment: sent.hash, orderId: o.orderId, usdc: o.usdc, fiat: o.fiat, fiatCurrency: o.fiatCurrency, gaian, refill });
+}
+
+/** A settled cash-out with its refill's live state (Fystack, or its withdrawal webhook). */
+export async function cashoutStatus(memo: string) {
+  const raw = (await kv([["GET", `${key(memo)}:done`]]))?.[0];
+  if (typeof raw !== "string") return null;
+  const out = JSON.parse(raw) as { refill?: Refill };
+  if (out.refill?.id) {
+    const w = await withdrawal(treasuryWallet(), out.refill.id).catch(() => null) as { withdrawal?: { status: string; tx_hash?: string }; status?: string } | null;
+    const live = w?.withdrawal ?? w;
+    const hook = (await kv([["GET", `titian:fystack:withdrawal:${out.refill.id}`]]))?.[0];
+    out.refill = { ...out.refill, status: live?.status ?? out.refill.status, ...(typeof hook === "string" ? { last_event: JSON.parse(hook) } : {}) };
+  }
   return out;
+}
+
+/** The last cash-outs of one account, newest first. */
+export async function cashoutsOf(account: string) {
+  const memos = ((await kv([["LRANGE", `titian:cashouts:${account}`, "0", "19"]]))?.[0] ?? []) as string[];
+  const rows = memos.length ? ((await kv([["MGET", ...memos.map((m) => `${key(m)}:done`)]]))?.[0] ?? []) as (string | null)[] : [];
+  return rows.filter((x): x is string => typeof x === "string").map((x) => JSON.parse(x));
 }
 
 /** The treasury as anyone can see it: balance, policy, last deposits and refills. */
@@ -133,7 +202,20 @@ export async function treasuryStatus() {
     fy<Array<{ id: string; direction: string; amount: string; status: string; tx_hash: string; created_at: string; wallet_id: string; asset?: { symbol?: string } }>>("GET", `/workspaces/${ws}/transactions?limit=20`).catch(() => []),
     fy<Array<{ name: string; status: string; description?: string; approval_group?: { name: string; threshold: number } }>>("GET", `/workspaces/${ws}/policies?limit=10`).catch(() => []),
   ]);
+  const usdcFy = Number(assets.find((a) => a.asset?.symbol === "USDC")?.balance ?? 0);
+  const [onLedger, hot] = await Promise.all([ledgerUsdc(await treasuryAddress()), hotFloat()]);
+  // Proof of reserves, signed by the anchor: what Fystack says the treasury holds, what the ledger
+  // says, and the hot account's float. Fystack lagging the ledger is shown, never hidden.
+  const reserves = JSON.stringify({
+    type: "titian.reserves.v1", network: "testnet", asset: `USDC:${USDC_ISSUER}`,
+    treasury: { address: await treasuryAddress(), on_ledger: onLedger, per_fystack: usdcFy, fystack_lag: Number((onLedger - usdcFy).toFixed(7)) },
+    hot_float: { address: anchorKeypair().publicKey(), on_ledger: hot },
+    total_on_ledger: Number((onLedger + hot).toFixed(7)),
+    issued_at: Math.floor(Date.now() / 1000),
+  });
+  const kp = anchorKeypair();
   return {
+    reserves: { payload: reserves, signer: kp.publicKey(), signature: Buffer.from(kp.sign(Buffer.from(reserves))).toString("base64") },
     wallet: treasuryWallet(),
     address: await treasuryAddress(),
     custody: "Fystack MPC (threshold signatures; the key is never assembled)",
@@ -141,4 +223,55 @@ export async function treasuryStatus() {
     policies: policies.map((x) => ({ name: x.name, status: x.status, rules: [x.description ?? "", x.approval_group ? `Approvals: ${x.approval_group.name}, ${x.approval_group.threshold} of its members` : ""].filter(Boolean) })),
     recent: txs.filter((t) => t.wallet_id === treasuryWallet()).slice(0, 10).map((t) => ({ direction: t.direction, amount: t.amount, asset: t.asset?.symbol, status: t.status, hash: t.tx_hash, at: t.created_at })),
   };
+}
+
+async function ledgerUsdc(address: string): Promise<number> {
+  const a = await new Horizon.Server(HORIZON_URL).loadAccount(address);
+  return Number(a.balances.find((b) => "asset_code" in b && b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER)?.balance ?? 0);
+}
+
+/** Policy as code: the rules in fystack-policy.json, checked by Fystack's own validator and
+ *  compared with the live policy. CI calls it, so a rule that stops parsing fails the build. */
+export async function policyCheck() {
+  const ws = process.env.FYSTACK_WORKSPACE;
+  const fill = (c: string) => c.replaceAll("{ANCHOR_KEY}", process.env.FYSTACK_KEY ?? "").replaceAll("{HOT}", anchorKeypair().publicKey());
+  const rules = await Promise.all(POLICY.rules.map(async (x) => {
+    const v = await fy<{ valid: boolean }>("POST", `/workspaces/${ws}/policies/rules/validate`, { trigger_action: x.trigger_action, condition: fill(x.condition), effect: x.effect })
+      .then((r) => r.valid, (e: Error) => e.message);
+    return { effect: x.effect, description: x.description, valid: v === true, ...(v === true ? {} : { error: String(v).replace(/^Fystack [^:]+: /, "") }) };
+  }));
+  const live = (await fy<{ name: string; status: string; description?: string }[]>("GET", `/workspaces/${ws}/policies?limit=10`)).find((p) => p.name === POLICY.name);
+  return { policy: POLICY.name, source: "web/src/lib/fystack-policy.json", live: live ? { status: live.status, description_matches: live.description === POLICY.description } : null, rules, ok: rules.every((x) => x.valid) && live?.status === "active" };
+}
+
+// SEP-6 withdraw to a QR code (funding_method QR_BR / QR_VN): the wallet gets the treasury as
+// account_id and the tq- memo; polling /sep6/transaction settles it once the payment is on-chain.
+export const QR_METHODS: Record<string, "BR" | "VN"> = { QR_BR: "BR", QR_VN: "VN" };
+const s6 = (id: string) => `titian:s6qr:${id}`;
+export const bindQrWithdrawal = async (id: string, memo: string) => kv([["SET", s6(id), memo, "EX", String(30 * 86400)]]);
+export const qrMemoOf = async (id: string) => { const m = (await kv([["GET", s6(id)]]))?.[0]; return typeof m === "string" ? m : null; };
+
+/** The treasury payment carrying `memo`, if one has arrived (Horizon, newest 100 payments). */
+export async function depositWithMemo(memo: string): Promise<string | null> {
+  const r = await fetch(`${HORIZON_URL}/accounts/${await treasuryAddress()}/payments?order=desc&limit=100&join=transactions`, { cache: "no-store" });
+  const j = (await r.json()) as { _embedded?: { records: { transaction_hash: string; transaction?: { memo?: string } }[] } };
+  return j._embedded?.records.find((x) => x.transaction?.memo === memo)?.transaction_hash ?? null;
+}
+
+/** The SEP-6 record of a QR withdrawal; settles it (in the background) once the USDC is in. */
+export async function qrWithdrawalStatus(id: string, memo: string, background: (f: () => Promise<unknown>) => void) {
+  const raw = (await kv([["GET", key(memo)]]))?.[0];
+  if (typeof raw !== "string") return null;
+  const p = JSON.parse(raw) as Pending;
+  const base = { id, kind: "withdrawal", withdraw_anchor_account: p.to, withdraw_memo: memo, withdraw_memo_type: "text", amount_in: p.usdc, amount_in_asset: `stellar:USDC:${USDC_ISSUER}`, to: p.account };
+  const done = (await kv([["GET", `${key(memo)}:done`]]))?.[0];
+  if (typeof done === "string") {
+    const d = JSON.parse(done) as { status: string; deposited: string; payment?: string; orderId?: string; fiat?: string; fiatCurrency?: string; refund?: string; reason?: string };
+    if (d.status === "refunded") return { ...base, status: "refunded", stellar_transaction_id: d.deposited, message: d.reason, refunds: { amount_refunded: p.usdc, amount_fee: "0", payments: [{ id: d.refund, id_type: "stellar", amount: p.usdc, fee: "0" }] } };
+    return { ...base, status: d.status === "paid" ? "completed" : "pending_external", stellar_transaction_id: d.deposited, external_transaction_id: d.orderId, amount_out: String(d.fiat ?? p.amount), amount_out_asset: `iso4217:${d.fiatCurrency ?? (p.country === "VN" ? "VND" : "BRL")}`, message: `Paid the QR through Gaian (order ${d.orderId}); the anchor's Fystack treasury refills the payout float.` };
+  }
+  const hash = await depositWithMemo(memo);
+  if (!hash) return { ...base, status: "pending_user_transfer_start", message: `Send ${p.usdc} USDC to ${p.to} with memo ${memo}.` };
+  background(() => settleCashout(memo, hash).catch(() => {}));
+  return { ...base, status: "pending_anchor", stellar_transaction_id: hash, message: "USDC received in the Fystack treasury; paying the QR through Gaian." };
 }

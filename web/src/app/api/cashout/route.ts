@@ -1,13 +1,26 @@
 // Cash out to any QR code through the anchor: Fystack holds the USDC, Gaian pays the QR.
 //   POST { action: "quote", qr?, amount?, country? }  (Authorization: Bearer <SEP-10 token>)
 //        -> { to, memo, usdc, beneficiary, fiat, fiatCurrency, rate }: send usdc to `to` with `memo`
-//   POST { action: "settle", memo, hash }  -> deposit, Gaian payment and treasury refill
+//   POST { action: "settle", memo, hash }  -> deposit, Gaian payment and treasury refill (or refund)
+//   GET  ?memo=tq-…    -> that cash-out, with its refill's live Fystack status
+//   GET  ?account=G…   -> that account's last cash-outs
 import { verifySession } from "@/lib/anchor";
 import { SANDBOX_QR } from "@/lib/gaian";
 import { fail, ipOf, json, limited } from "@/lib/http";
-import { quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
+import { cashoutStatus, cashoutsOf, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
 
 export const maxDuration = 120;
+
+export async function GET(req: Request) {
+  const u = new URL(req.url);
+  const memo = u.searchParams.get("memo"), account = u.searchParams.get("account");
+  if (memo && /^tq-[0-9a-f]{12}$/.test(memo)) {
+    const s = await cashoutStatus(memo);
+    return s ? json(s) : fail("no settled cash-out with that memo", 404);
+  }
+  if (account && /^G[A-Z2-7]{55}$/.test(account)) return json({ cashouts: await cashoutsOf(account) });
+  return fail("pass memo=tq-… or account=G…");
+}
 
 export async function POST(req: Request) {
   if (!treasuryReady()) return fail("the Fystack treasury or Gaian key is not configured on this deployment", 503);
