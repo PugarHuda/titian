@@ -393,9 +393,11 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   with a stake, and the draw is random, but with only five members a determined attacker could join with several
   accounts. Production needs a bigger pool and stake weighting. Their power is bounded by the contract: k of them can only decide
   between the buyer and the seller of a frozen order.
-- **SEP-24 withdraw needs a wallet that can sign in the popup** (Freighter, xBull, Lobstr…): the user signs their own
-  cash-out offer rather than sending USDC to the anchor, so the anchor never takes custody. A wallet that only knows the
-  classic "send to withdraw_anchor_account" flow cannot finish it yet.
+- **SEP-24 withdraw asks the wallet to sign an offer, not to send a payment.** The user signs their own cash-out offer
+  rather than sending USDC to the anchor, so the anchor never takes custody. A wallet that can sign in the page
+  (Freighter, xBull, Lobstr…) does it there; any other gets a SEP-7 `web+stellar:tx` link with the simulated
+  transaction, which it signs and submits as is (tested: tx `e2e919dd…`). The link is too big for a QR code. A wallet
+  that only knows the classic "send to withdraw_anchor_account" flow cannot finish it yet.
 - **Open risks.** Anyone can reserve liquidity and never pay. That is bounded by the 1-hour expiry, one open order per
   (caller, recipient), SEP-10 sign-in on the web, and buyer limits that start at 100 USDC. A production version would
   add a small buyer deposit. Seller KYC and AML are out of scope for this prototype.
