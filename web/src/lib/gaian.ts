@@ -14,6 +14,9 @@ export const SANDBOX_QR = {
   VND: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B",
   // not a Gaian sandbox code: a well-formed static QRIS (EMVCo, CRC checked) for a made-up warung
   IDR: "00020101021126660014ID.CO.QRIS.WWW01189360001400000000010215ID10200000000010303UMI51440014ID.CO.QRIS.WWW0215ID10200000000010303UMI5204581253033605802ID5913WARUNG TITIAN6007JAKARTA61051011063043733",
+  // the same for a QR Ph (P2P, GCash) code and a Thai PromptPay code: made up, well-formed
+  PHP: "00020101021127460012com.p2pqrpay0111GXCHPHM2XXX0311091712345675204541153036085802PH5915TINDAHAN TITIAN6006MAKATI6304CF63",
+  THB: "00020101021129370016A0000006770101110113006681234567853037645802TH5911TITIAN SHOP6007BANGKOK6304C739",
 };
 
 /** The QR markets Titian cashes out to (Gaian's own list has more: developer.gaian.network/v2/supported-countries). */
@@ -21,6 +24,8 @@ export const MARKETS = {
   BR: { currency: "BRL", scheme: "PIX", sample: SANDBOX_QR.BRL, amount: 25, max: 500 },
   VN: { currency: "VND", scheme: "VietQR", sample: SANDBOX_QR.VND, amount: 50_000, max: 2_500_000 },
   ID: { currency: "IDR", scheme: "QRIS", sample: SANDBOX_QR.IDR, amount: 25_000, max: 2_000_000 },
+  PH: { currency: "PHP", scheme: "QR Ph", sample: SANDBOX_QR.PHP, amount: 500, max: 25_000 },
+  TH: { currency: "THB", scheme: "PromptPay", sample: SANDBOX_QR.THB, amount: 300, max: 20_000 },
 } as const;
 export type Market = keyof typeof MARKETS;
 export const marketOf = (c: unknown): Market => (typeof c === "string" && Object.hasOwn(MARKETS, c) ? (c as Market) : "BR");

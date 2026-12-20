@@ -15,6 +15,8 @@ export const GET = () =>
           QR_BR: { fields: { dest: { description: "a PIX QR code (copy-and-paste text)" }, dest_extra: { description: "the amount in BRL", optional: true } } },
           QR_VN: { fields: { dest: { description: "a VietQR code (text)" }, dest_extra: { description: "the amount in VND", optional: true } } },
           QR_ID: { fields: { dest: { description: "a QRIS code (text)" }, dest_extra: { description: "the amount in IDR", optional: true } } },
+          QR_PH: { fields: { dest: { description: "a QR Ph code (text)" }, dest_extra: { description: "the amount in PHP", optional: true } } },
+          QR_TH: { fields: { dest: { description: "a Thai PromptPay code (text)" }, dest_extra: { description: "the amount in THB", optional: true } } },
         },
       },
     },

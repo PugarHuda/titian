@@ -16,8 +16,8 @@ type Refill = { id?: string; status: string; auto_approved?: boolean; error?: st
 type Done = { memo: string; status: string; via?: string; payment?: string; orderId?: string; usdc?: string; fiat?: string; fiatCurrency?: string; deposit: { status: string }; gaian?: { statusLabel: string }; refill?: Refill; refunded?: string; refund?: string; reason?: string };
 type Treasury = { reserves: { payload: string; signer: string; signature: string }; address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }>; gaianKyc?: { markets?: Record<string, string> } };
 
-const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND", ID: "sample QRIS code, 25 000 IDR" } as const;
-const CURRENCY = { BR: "BRL", VN: "VND", ID: "IDR" } as const;
+const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND", ID: "sample QRIS code, 25 000 IDR", PH: "sample QR Ph code, 500 PHP", TH: "sample PromptPay code, 300 THB" } as const;
+const CURRENCY = { BR: "BRL", VN: "VND", ID: "IDR", PH: "PHP", TH: "THB" } as const;
 type Country = keyof typeof SAMPLE;
 
 export function Cashout() {
@@ -165,6 +165,8 @@ export function Cashout() {
             <option value="BR">Brazil · PIX</option>
             <option value="VN">Vietnam · VietQR</option>
             <option value="ID">Indonesia · QRIS</option>
+            <option value="PH">Philippines · QR Ph</option>
+            <option value="TH">Thailand · PromptPay</option>
           </select>
         </div>
         <div className="field">

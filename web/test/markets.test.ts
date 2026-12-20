@@ -23,7 +23,7 @@ const tlv = (s: string) => {
 };
 
 test("each sample QR parses as EMVCo TLV, names its country and currency, and carries a valid CRC", () => {
-  const iso = { BR: "986", VN: "704", ID: "360" } as const;
+  const iso = { BR: "986", VN: "704", ID: "360", PH: "608", TH: "764" } as const;
   for (const [country, m] of Object.entries(MARKETS)) {
     const f = tlv(m.sample);
     assert.equal(f["58"], country, `${country}: tag 58`);

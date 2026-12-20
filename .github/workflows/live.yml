@@ -50,3 +50,5 @@ jobs:
         run: node scripts/cashout-wallet.ts https://titian-six.vercel.app
       - name: Cash out to an Indonesian QRIS code (IDR) the same way
         run: COUNTRY=ID SEP7=1 node scripts/cashout-wallet.ts https://titian-six.vercel.app
+      - name: Cash out to a Philippine QR Ph and a Thai PromptPay code
+        run: COUNTRY=PH node scripts/cashout-wallet.ts https://titian-six.vercel.app && COUNTRY=TH node scripts/cashout-wallet.ts https://titian-six.vercel.app

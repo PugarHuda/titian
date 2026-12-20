@@ -287,7 +287,7 @@ export async function policyCheck() {
 
 // SEP-6 withdraw to a QR code (funding_method QR_BR / QR_VN): the wallet gets the treasury as
 // account_id and the tq- memo; polling /sep6/transaction settles it once the payment is on-chain.
-export const QR_METHODS: Record<string, Market> = { QR_BR: "BR", QR_VN: "VN", QR_ID: "ID" };
+export const QR_METHODS: Record<string, Market> = { QR_BR: "BR", QR_VN: "VN", QR_ID: "ID", QR_PH: "PH", QR_TH: "TH" };
 const s6 = (id: string) => `titian:s6qr:${id}`;
 export const bindQrWithdrawal = async (id: string, memo: string) => kv([["SET", s6(id), memo, "EX", String(30 * 86400)]]);
 export const qrMemoOf = async (id: string) => { const m = (await kv([["GET", s6(id)]]))?.[0]; return typeof m === "string" ? m : null; };
