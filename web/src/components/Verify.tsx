@@ -12,7 +12,8 @@ type Check = { ok: boolean; text: string };
 function parse(raw: string): { claim: Claim; signatures: string[] } {
   const j = JSON.parse(raw);
   const claim = j.claim ?? j.claimData ?? j;
-  const signatures = j.signatures ?? (j.signature ? [j.signature] : []);
+  // saved proofs keep bare hex; ethers wants 0x
+  const signatures = ((j.signatures ?? (j.signature ? [j.signature] : [])) as string[]).map((s) => (s.startsWith("0x") ? s : `0x${s}`));
   for (const k of ["provider", "parameters", "context", "owner", "timestampS", "epoch"]) {
     if (claim[k] === undefined) throw new Error(`the claim has no "${k}"`);
   }
@@ -71,8 +72,8 @@ export function Verify() {
   return (
     <div className="two">
       <section className="panel">
-        <label htmlFor="claim">Reclaim claim (JSON)</label>
-        <textarea id="claim" rows={12} value={raw} onChange={(e) => setRaw(e.target.value)} placeholder='{"claim": {"provider": "http", "parameters": "…", "context": "…", …}, "signature": "0x…"}' />
+        <label htmlFor="claim" style={{ display: "block", marginBottom: 8 }}>Reclaim claim (JSON)</label>
+        <textarea id="claim" rows={10} style={{ display: "block", width: "100%", boxSizing: "border-box", font: "12px/1.4 ui-monospace, Consolas, monospace" }} value={raw} onChange={(e) => setRaw(e.target.value)} placeholder='{"claim": {"provider": "http", "parameters": "…", "context": "…", …}, "signature": "0x…"}' />
         <div className="actions">
           <button className="btn light" disabled={busy || !raw.trim()} onClick={() => run()}>{busy ? "Checking…" : "Verify"}</button>
           <button className="btn ghost" disabled={busy} onClick={example}>Try the real PayPal proof</button>
