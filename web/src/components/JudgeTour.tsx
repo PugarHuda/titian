@@ -14,8 +14,13 @@ type Offer = { id: number; seller: string; currency: string; available: number; 
 type Offers = { offers: Offer[]; jurorStake?: number; pool?: string[] };
 const ATTACKS = ["underpay", "stranger", "other", "old", "forge"] as const;
 
-const post = async <T,>(url: string, body: unknown): Promise<T> => {
-  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+// a timed-out or crashed function answers with an empty or HTML body: say which call and its status
+const body = async (x: Response) => {
+  const t = await x.text();
+  try { return JSON.parse(t); } catch { throw new Error(`${new URL(x.url).pathname} answered HTTP ${x.status}${t ? "" : " with no body"}; run it again in a minute`); }
+};
+const post = async <T,>(url: string, b: unknown): Promise<T> => {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(body);
   if (r.error) throw new Error(r.error);
   return r;
 };
@@ -46,7 +51,7 @@ export function JudgeTour() {
       add({ title: "Test wallet", text: `${kp.publicKey().slice(0, 6)}… funded, 20 test USDC from the DEX, signed in with SEP-10.`, ok: true, link: [`${EXPERT}/account/${kp.publicKey()}`, "account"] });
 
       // 2. reserve a seller's USDC
-      const { offers, jurorStake = 10, pool = [] } = await fetch("/api/offers").then((r) => r.json()) as Offers;
+      const { offers, jurorStake = 10, pool = [] } = await fetch("/api/offers").then(body) as Offers;
       const fit = (n: number) => offers.find((o) => o.currency === "EUR" && o.gated && !o.paused && o.available >= n && n >= o.min && (!o.max || n <= o.max));
       const offer = fit(5);
       if (!offer) throw new Error("no EUR seller can fill 5 USDC right now");
@@ -74,7 +79,7 @@ export function JudgeTour() {
 
       // 7. cash out the way an API wallet does it (SEP-6): USDC to the anchor with a memo
       const auth = { authorization: `Bearer ${jwt}` };
-      const w = await fetch("/sep6/withdraw?asset_code=USDC&funding_method=PIX&amount=5&dest=" + encodeURIComponent(`pix:judge-${Date.now()}@titian.demo`), { headers: auth }).then((r) => r.json());
+      const w = await fetch("/sep6/withdraw?asset_code=USDC&funding_method=PIX&amount=5&dest=" + encodeURIComponent(`pix:judge-${Date.now()}@titian.demo`), { headers: auth }).then(body);
       if (w.error) throw new Error(w.error);
       const pay = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
         .addOperation(Operation.payment({ destination: w.account_id, asset: usdc, amount: "5" }))
@@ -85,12 +90,12 @@ export function JudgeTour() {
       let s = { status: "pending_user_transfer_start", message: "", more_info_url: "" };
       for (let k = 0; k < 20 && s.status === "pending_user_transfer_start"; k++) {
         await new Promise((r) => setTimeout(r, 3000));
-        s = (await fetch(`/sep6/transaction?id=${w.id}`, { headers: auth }).then((r) => r.json())).transaction;
+        s = (await fetch(`/sep6/transaction?id=${w.id}`, { headers: auth }).then(body)).transaction;
       }
       add({ title: "Cash out (SEP-6)", text: `${s.status.replaceAll("_", " ")}: ${s.message}`, ok: s.status === "pending_external", link: s.more_info_url ? [s.more_info_url, "offer"] : undefined });
 
       // 8. no local buyer at all: pay a PIX QR code straight from the wallet through Gaian
-      const g = await fetch("/api/gaian", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "order", country: "BR" }) }).then((r) => r.json());
+      const g = await fetch("/api/gaian", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "order", country: "BR" }) }).then(body);
       if (g.error) {
         add({ title: "Pay a PIX QR (Gaian)", text: `Not run: ${g.error}`, ok: undefined });
       } else {
@@ -103,7 +108,7 @@ export function JudgeTour() {
 
       // 9. the anchor's way: the USDC goes into Fystack MPC custody, the anchor pays the QR
       //    through Gaian, and Fystack's policy decides the treasury's refill of the anchor
-      const q = await fetch("/api/cashout", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "quote", country: "BR" }) }).then((r) => r.json());
+      const q = await fetch("/api/cashout", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "quote", country: "BR" }) }).then(body);
       if (q.error) {
         add({ title: "Cash out to a QR (Fystack + Gaian)", text: `Not run: ${q.error}`, ok: undefined });
       } else {
@@ -117,7 +122,7 @@ export function JudgeTour() {
         const c = await post<{ deposit: { status: string }; payment: string; gaian: { statusLabel: string }; usdc: string; refill: { status: string; auto_approved?: boolean; error?: string } }>("/api/cashout", { action: "settle", memo: q.memo, hash: d.hash });
         add({ title: "Paid out (Gaian)", text: `Fystack credited the deposit (${c.deposit.status}); the anchor paid the PIX code with ${c.usdc} USDC through Gaian: ${c.gaian.statusLabel}.`, ok: c.gaian.statusLabel === "completed", link: [`${EXPERT}/tx/${c.payment}`, "payment"] });
         const rf = c.refill;
-        add({ title: "Treasury refill (Fystack policy)", text: rf.error ? `Refused by policy: ${rf.error}` : rf.auto_approved ? `The treasury refilled the anchor by ${c.usdc} USDC on its own: the policy allows small refills to the anchor's account (${rf.status.toLowerCase()}).` : `Refill of ${c.usdc} USDC is ${rf.status.replaceAll("_", " ").toLowerCase()}: Fystack waits for the approval group before treasury money moves.`, ok: !rf.error, link: ["/api/treasury", "treasury"] });
+        add({ title: "Treasury refill (Fystack policy)", text: rf.error ? `Refused by policy: ${rf.error}` : rf.auto_approved ? `Fystack's policy approves small refills to the anchor's account, so no person signs this ${c.usdc} USDC refill (status when checked: ${rf.status.replaceAll("_", " ").toLowerCase()}).` : `Refill of ${c.usdc} USDC is ${rf.status.replaceAll("_", " ").toLowerCase()}: Fystack waits for the approval group before treasury money moves.`, ok: !rf.error, link: ["/api/treasury", "treasury"] });
       }
 
       // last: give the test wallet's leftover USDC back to the demo seller, so the next run finds liquidity
