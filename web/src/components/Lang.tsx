@@ -133,7 +133,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No seller has USDC listed right now. List some on the Sell page.": "Belum ada penjual yang mendaftarkan USDC. Daftarkan di halaman Jual.",
     "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Belum ada penjual P2P yang bisa memenuhi jumlah ini. Anchor berlisensi di Stellar juga menjual USDC:",
     "Stellar Anchor Directory": "Direktori Anchor Stellar",
-    "Judge mode: all of it in a minute": "Mode juri: semuanya dalam satu menit",
+    "Judge mode: all of it in two minutes": "Mode juri: semuanya dalam dua menit",
     "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
@@ -264,7 +264,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No seller has USDC listed right now. List some on the Sell page.": "Nenhum vendedor tem USDC listado agora. Liste na página Vender.",
     "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Nenhum vendedor P2P cobre esse valor agora. Âncoras licenciadas na Stellar também vendem USDC:",
     "Stellar Anchor Directory": "Diretório de Âncoras Stellar",
-    "Judge mode: all of it in a minute": "Modo jurado: tudo em um minuto",
+    "Judge mode: all of it in two minutes": "Modo jurado: tudo em dois minutos",
     "Sell to buyers": "Vender para compradores", "Cash out to my bank": "Sacar para minha conta", "Connect your wallet": "Conecte sua carteira",
   },
   es: {
@@ -398,7 +398,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No seller has USDC listed right now. List some on the Sell page.": "Ningún vendedor tiene USDC publicado ahora. Publica algo en la página Vender.",
     "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Ningún vendedor P2P puede cubrir este monto ahora. Los anchors con licencia en Stellar también venden USDC:",
     "Stellar Anchor Directory": "Directorio de Anchors de Stellar",
-    "Judge mode: all of it in a minute": "Modo jurado: todo en un minuto",
+    "Judge mode: all of it in two minutes": "Modo jurado: todo en dos minutos",
     "Sell to buyers": "Vender a compradores", "Cash out to my bank": "Retirar a mi banco", "Connect your wallet": "Conecta tu billetera",
   },
   tr: {
@@ -532,7 +532,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "No seller has USDC listed right now. List some on the Sell page.": "Şu an listelenmiş USDC'si olan satıcı yok. Sat sayfasından biraz listele.",
     "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Şu an bu tutarı karşılayabilecek eşten eşe satıcı yok. Stellar'daki lisanslı anchor'lar da USDC satıyor:",
     "Stellar Anchor Directory": "Stellar Anchor Dizini",
-    "Judge mode: all of it in a minute": "Jüri modu: hepsi bir dakikada",
+    "Judge mode: all of it in two minutes": "Jüri modu: hepsi iki dakikada",
     "Sell to buyers": "Alıcılara sat", "Cash out to my bank": "Bankama nakde çevir", "Connect your wallet": "Cüzdanını bağla",
   },
 };

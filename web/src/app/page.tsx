@@ -11,15 +11,15 @@ export default function Home() {
         </div>
         <div className="hero-grid">
           <div className="hero-copy">
-            <p className="kicker" data-i18n="">Peer-to-peer USDC on Stellar</p>
-            <h1 data-i18n="">Bank transfer in, USDC out</h1>
-            <p className="lede" data-i18n="lede">
+            <p className="kicker" suppressHydrationWarning data-i18n="">Peer-to-peer USDC on Stellar</p>
+            <h1 suppressHydrationWarning data-i18n="">Bank transfer in, USDC out</h1>
+            <p className="lede" suppressHydrationWarning data-i18n="lede">
               Sellers lock USDC in a Soroban escrow. You pay one of them from the bank app you already use, prove the
               transfer, and the contract releases your USDC. No exchange account and no anchor needed in your country.
             </p>
-            <Link href="/buy" className="btn" data-i18n="">Open the app</Link>{" "}
-            <Link href="#how" className="btn ghost" data-i18n="">See how it settles</Link>{" "}
-            <Link href="/judge" className="btn ghost" data-i18n="">Judge mode: all of it in a minute</Link>
+            <Link href="/buy" className="btn" suppressHydrationWarning data-i18n="">Open the app</Link>{" "}
+            <Link href="#how" className="btn ghost" suppressHydrationWarning data-i18n="">See how it settles</Link>{" "}
+            <Link href="/judge" className="btn ghost" suppressHydrationWarning data-i18n="">Judge mode: all of it in two minutes</Link>
             <div className="hero-proof">
               <div><strong>On-chain</strong>proof check: attestor signature and every field</div>
               <div><strong>SEP-24</strong>works inside any Stellar wallet that does deposits</div>
@@ -28,12 +28,12 @@ export default function Home() {
           </div>
           <aside className="panel launch" aria-label="How a purchase goes">
             <ol>
-              <li><strong data-i18n="">Reserve</strong><span data-i18n="">Pick a seller; their USDC is locked for you for one hour.</span></li>
-              <li><strong data-i18n="">Pay</strong><span data-i18n="">Send the amount from your bank or PayPal to the details shown.</span></li>
-              <li><strong data-i18n="">Prove</strong><span data-i18n="">A zkTLS proof of the transfer goes to the contract, which releases the USDC.</span></li>
+              <li><strong suppressHydrationWarning data-i18n="">Reserve</strong><span suppressHydrationWarning data-i18n="">Pick a seller; their USDC is locked for you for one hour.</span></li>
+              <li><strong suppressHydrationWarning data-i18n="">Pay</strong><span suppressHydrationWarning data-i18n="">Send the amount from your bank or PayPal to the details shown.</span></li>
+              <li><strong suppressHydrationWarning data-i18n="">Prove</strong><span suppressHydrationWarning data-i18n="">A zkTLS proof of the transfer goes to the contract, which releases the USDC.</span></li>
             </ol>
-            <Link href="/buy" className="btn light" data-i18n="">Buy USDC</Link>
-            <p className="note" data-i18n="">Testnet. A test wallet is made for you in one click, with 0 XLM needed.</p>
+            <Link href="/buy" className="btn light" suppressHydrationWarning data-i18n="">Buy USDC</Link>
+            <p className="note" suppressHydrationWarning data-i18n="">Testnet. A test wallet is made for you in one click, with 0 XLM needed.</p>
           </aside>
         </div>
       </section>

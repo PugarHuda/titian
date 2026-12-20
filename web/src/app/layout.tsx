@@ -32,14 +32,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             titian
           </Link>
           <nav aria-label="Main">
-            <Link href="/sell" className="dot" data-i18n="">Sell or cash out</Link>
-            <Link href="/cashout" className="dot" data-i18n="">Pay a QR</Link>
-            <Link href="/wallets" className="dot" data-i18n="">Use from a wallet</Link>
-            <Link href="/disputes" className="dot" data-i18n="">Disputes</Link>
-            <Link href="/receipts" className="dot" data-i18n="">Receipts</Link>
-            <Link href="/stats" className="dot" data-i18n="">Numbers</Link>
-            <Link href="/verify" className="dot" data-i18n="">Verify</Link>
-            <Link href="/buy" className="btn" data-i18n="">Buy USDC</Link>
+            <Link href="/sell" className="dot" suppressHydrationWarning data-i18n="">Sell or cash out</Link>
+            <Link href="/cashout" className="dot" suppressHydrationWarning data-i18n="">Pay a QR</Link>
+            <Link href="/wallets" className="dot" suppressHydrationWarning data-i18n="">Use from a wallet</Link>
+            <Link href="/disputes" className="dot" suppressHydrationWarning data-i18n="">Disputes</Link>
+            <Link href="/receipts" className="dot" suppressHydrationWarning data-i18n="">Receipts</Link>
+            <Link href="/stats" className="dot" suppressHydrationWarning data-i18n="">Numbers</Link>
+            <Link href="/verify" className="dot" suppressHydrationWarning data-i18n="">Verify</Link>
+            <Link href="/buy" className="btn" suppressHydrationWarning data-i18n="">Buy USDC</Link>
             <LangSwitch />
           </nav>
         </header>

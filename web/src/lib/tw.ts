@@ -11,6 +11,8 @@ async function call(path: string, body: unknown) {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": process.env.TW_API_KEY! },
     body: JSON.stringify(body),
+    // a hung call must fail, not hold the buyer's spinner until the function is killed
+    signal: AbortSignal.timeout(40_000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Trustless Work ${path}: ${j.message ?? r.status}`);

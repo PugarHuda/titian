@@ -1,5 +1,7 @@
 import { Receipts } from "@/components/Receipts";
 
+export const metadata = { title: "Receipts · Titian" };
+
 export default function ReceiptsPage() {
   return (
     <div className="page">

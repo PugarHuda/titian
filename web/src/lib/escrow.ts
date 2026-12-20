@@ -10,7 +10,7 @@ import { engagementOf, escrowState, parseTerms, releaseEscrow } from "./tw.ts";
 
 type Terms = { payee_hash: Buffer; currency: string; fiat_due: bigint; spec: { provider_hash: Buffer } };
 type Roles = { approver?: string; serviceProvider?: string; platformAddress?: string; releaseSigner?: string; disputeResolver?: string; receiver?: string };
-type TwState = { signer?: string; engagementId?: string; description?: string; amount?: number; balance?: number; platformFee?: number; roles?: Roles; trustline?: { address?: string }; milestones?: unknown[] };
+type TwState = { signer?: string; engagementId?: string; description?: string; amount?: number; balance?: number; platformFee?: number; roles?: Roles; trustline?: { address?: string }; milestones?: unknown[]; flags?: { released?: boolean } };
 
 /** The escrow's dispute resolver: the Titian contract itself, which settles by rule (resolve_escrow), not a key. */
 export const arbiterOf = async (): Promise<string> => CONTRACT_ID;
@@ -37,7 +37,8 @@ export function consistency(st: TwState, t: Terms | null, arbiter: string) {
     registered: !!t,
     payee: !!(t && d && payeeHash(d.payee).equals(Buffer.from(t.payee_hash))),
     amount: !!(t && d && d.fiat === fmtFiat(t.fiat_due) && d.currency === t.currency),
-    funded: Number(st.balance ?? 0) >= Number(st.amount ?? Infinity),
+    // a released escrow is empty because it paid out, not because it was never funded
+    funded: !!st.flags?.released || Number(st.balance ?? 0) >= Number(st.amount ?? Infinity),
   };
 }
 export const allOk = (c: ReturnType<typeof consistency>) => Object.values(c).every(Boolean);

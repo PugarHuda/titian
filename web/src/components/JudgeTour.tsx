@@ -153,7 +153,7 @@ export function JudgeTour() {
           </li>
         ))}
       </ol>
-      {busy && <p className="note">Each step waits for Stellar testnet; the whole tour takes about a minute.</p>}
+      {busy && <p className="note">Each step waits for Stellar testnet; the whole tour takes about two minutes.</p>}
       {err && <p className="err" role="alert">{err}</p>}
     </section>
   );

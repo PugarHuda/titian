@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { EXPERT } from "@/lib/config";
+import { ANCHOR_ACCOUNT, EXPERT } from "@/lib/config";
 
 type Ev = { kind: string; intentId: number; tx: string; at: string; recipient: string | null; amount: number | null; by: string | null; toBuyer: boolean | null };
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -18,7 +18,7 @@ function describe(e: Ev): string {
     case "vote_cast":
       return `panel member ${short(e.by!)} voted to ${e.toBuyer ? "pay the buyer" : "return to the seller"}`;
     case "intent_disputed":
-      return `frozen by ${short(e.by!)}`;
+      return e.by === ANCHOR_ACCOUNT ? "frozen by the buyer (sent through the anchor's relayer)" : `frozen by ${short(e.by!)}`;
     case "ruled":
       return `panel ruled to ${e.toBuyer ? "pay the buyer" : "return to the seller"}: open to appeal for 24 hours`;
     case "appealed":

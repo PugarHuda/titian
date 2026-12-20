@@ -71,8 +71,13 @@ async function post<T>(url: string, data: unknown): Promise<T> {
 }
 
 /** Big number with smaller cents, as on a wallet balance. */
+// exact to the stroop, at least two decimals: 9.975 shows as 9.975, never 9.98 here and 9.97 on the receipt
+const exact = (v: number) => {
+  const [i, f = ""] = (Number.isFinite(v) ? v : 0).toFixed(7).replace(/0+$/, "").split(".");
+  return [i, f.padEnd(2, "0")] as const;
+};
 function Amount({ value, unit }: { value: number; unit: string }) {
-  const [i, f] = (Number.isFinite(value) ? value : 0).toFixed(2).split(".");
+  const [i, f] = exact(value);
   return (
     <div className="balance">
       {Number(i).toLocaleString("en-US")}<small>.{f}</small>
@@ -374,7 +379,7 @@ export function BuyFlow({
                     <span className="v">
                       {o.available.toFixed(0)} USDC
                       <br />
-                      <span className="k">{o.id === best?.id ? "cheapest" : `${(((o.price - o.fair) / o.fair) * 100).toFixed(1)}% vs oracle`}</span>
+                      <span className="k">{o.id === best?.id ? "cheapest for this amount" : `${(((o.price - o.fair) / o.fair) * 100).toFixed(1)}% vs oracle`}</span>
                     </span>
                   </button>
                 ))}
@@ -551,7 +556,7 @@ export function BuyFlow({
 
           {step === 4 && intent && (
             <>
-              <div className="done-amt">+{shownUsdc.toFixed(2)} USDC</div>
+              <div className="done-amt">+{exact(shownUsdc).join(".")} USDC</div>
               {intent.onward ? (
                 <p className="sub">
                   Paid. The USDC is now a {intent.onward} cash-out offer in your name at the oracle rate, and the next {intent.onward} buyer

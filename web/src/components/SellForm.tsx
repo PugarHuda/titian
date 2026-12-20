@@ -384,6 +384,7 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         <button className="btn light wide mt" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
           {busy === "offer" ? "Locking USDC…" : mode === "sell" ? `Lock ${amount} USDC and list it` : `Cash out ${amount} USDC`}
         </button>
+        {!busy && (!payee.trim() || !Number(amount)) && <p className="hint">{!payee.trim() ? "Enter your account on that rail above to continue." : "Enter an amount to continue."}</p>}
         {sep7 && (
           <div className="note mt">
             <a href={sep7}>{t("Sign in my wallet (SEP-7)")}</a>{" "}

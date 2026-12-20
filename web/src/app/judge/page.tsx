@@ -7,7 +7,7 @@ export default function Judge() {
     <div className="page">
       <div className="page-head">
         <p className="kicker">Judge mode</p>
-        <h1>The whole product in one minute</h1>
+        <h1>The whole product in two minutes</h1>
         <p className="lede">
           One button plays a new user on Stellar testnet: a wallet buys USDC by proving a bank transfer, tries five ways to
           cheat the contract, opens a dispute on a second order, and cashes out through SEP-6. Every step calls the same

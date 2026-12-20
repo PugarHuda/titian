@@ -54,7 +54,7 @@ export function Verify() {
         ? { ok: true, text: `Signer and recipe match the "${matched}" rail registered on the Titian contract` }
         : { ok: false, text: "No rail on the Titian contract trusts this signer with this recipe: the contract would refuse it" });
       out.push(ctx.contextMessage
-        ? { ok: true, text: `Bound to order #${ctx.contextMessage}: it cannot settle any other order` }
+        ? { ok: true, text: `Bound to order #${ctx.contextMessage} on the contract it was made for: it cannot settle any other order` }
         : { ok: false, text: "No order id in the claim: the contract would refuse it" });
     } catch (e) {
       out.push({ ok: false, text: (e as Error).message });
@@ -78,6 +78,7 @@ export function Verify() {
           <button className="btn light" disabled={busy || !raw.trim()} onClick={() => run()}>{busy ? "Checking…" : "Verify"}</button>
           <button className="btn ghost" disabled={busy} onClick={example}>Try the real PayPal proof</button>
         </div>
+        <p className="note">The example is the PayPal sandbox payment that settled order #7 on contract v1.3.1, the app&apos;s contract until 2026-12-20; the v1.4 contract trusts the same PayPal rail.</p>
         {checks && (
           <ul className="checks" role="status">
             {checks.map((c, k) => <li key={k} className={c.ok ? "yes" : "no"}>{c.text}</li>)}

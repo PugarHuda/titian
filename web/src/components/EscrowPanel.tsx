@@ -17,7 +17,8 @@ export function EscrowPanel({ token }: { token: string }) {
   const [done, setDone] = useState<Released | null>(null);
 
   async function post(body: object) {
-    const r = await fetch("/api/escrow", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, ...body }) });
+    const r = await fetch("/api/escrow", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, ...body }), signal: AbortSignal.timeout(150_000) })
+      .catch((e: Error) => { throw new Error(e.name === "TimeoutError" ? "Trustless Work did not answer in time: try again in a minute" : e.message); });
     const j = await r.json().catch(() => ({ error: "no response" }));
     if (!r.ok) throw new Error(j.error ?? "failed");
     return j;
@@ -32,7 +33,7 @@ export function EscrowPanel({ token }: { token: string }) {
 
   return (
     <details className="tamper escrow">
-      <summary>Large order? Lock it in a Trustless Work escrow</summary>
+      <summary>Or have the seller lock it in a Trustless Work escrow (testnet: up to 10 USDC)</summary>
       <p className="note">
         For orders above an offer&apos;s limit, the seller funds a Trustless Work escrow with you as receiver. Titian&apos;s
         anchor is its approver and release signer, and it can approve only after the Titian contract has checked your bank

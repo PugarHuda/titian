@@ -199,7 +199,7 @@ export function Cashout() {
         {msg && <p className="note" role="status">{msg}</p>}
         {err && <p className="err" role="alert">{err}</p>}
         <ol className="checks mt" aria-live="polite">
-          {quote && <li className="yes"><b>{t("Quote (Gaian)")}</b> {quote.usdc} USDC → {quote.fiat} {quote.fiatCurrency}{who ? ` · ${who.merchantName ?? who.beneficiaryName ?? who.name ?? (who.isValid ? t("valid QR") : "")}` : ""} · memo {quote.memo}</li>}
+          {quote && <li className="yes"><b>{t("Quote (Gaian)")}</b> {quote.usdc} USDC → {quote.fiat} {quote.fiatCurrency} ({t("includes a 1% buffer for the rate moving; what Gaian does not use stays with the anchor as its fee")}){who ? ` · ${[who.merchantName, who.beneficiaryName, who.name].find((x) => x && x !== "UNKNOWN") ?? (who.isValid ? t("valid QR") : "")}` : ""} · memo {quote.memo}</li>}
           {deposit && <li className="yes"><b>{t("Into the treasury (Fystack MPC)")}</b> {quote?.to.slice(0, 6)}… <a href={`${EXPERT}/tx/${deposit}`} target="_blank" rel="noreferrer">{t("deposit")}</a></li>}
           {done?.via && done.via !== "USDC" && <li className="yes"><b>{t("Paid with")}</b> {done.via}</li>}
           {done?.gaian && done.payment && <li className={done.gaian.statusLabel === "completed" ? "yes" : "no"}><b>{t("Paid out (Gaian)")}</b> {done.usdc ?? ""} USDC, {done.gaian.statusLabel} · Fystack: {done.deposit.status} <a href={`${EXPERT}/tx/${done.payment}`} target="_blank" rel="noreferrer">{t("payment")}</a></li>}

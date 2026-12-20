@@ -8,8 +8,8 @@ export default function Buy() {
   return (
     <div className="page">
       <div className="page-head">
-        <p className="kicker" data-i18n="">Buy USDC</p>
-        <h1 data-i18n="">Pay a seller, prove it, get USDC</h1>
+        <p className="kicker" suppressHydrationWarning data-i18n="">Buy USDC</p>
+        <h1 suppressHydrationWarning data-i18n="">Pay a seller, prove it, get USDC</h1>
       </div>
       <BuyFlow hero />
     </div>

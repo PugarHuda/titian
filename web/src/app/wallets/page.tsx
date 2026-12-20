@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
 
+export const metadata = { title: "Use Titian from a wallet · Titian" };
+
 export default async function Wallets() {
   const h = await headers();
   const host = process.env.HOME_DOMAIN ?? h.get("host") ?? "titian";

@@ -17,6 +17,7 @@ import { openPayee, payeeHash } from "@/lib/seal";
 import { build, deployPayload, disputeEscrow, escrowState, fundPayload, openEscrow, payeeFromTerms, submit, termsText } from "@/lib/tw";
 
 /** Unpaid this long, an escrow goes back to its seller (the contract enforces the same 24 hours). */
+export const maxDuration = 120;
 export const REFUND_AFTER = 24 * 3600;
 const DEMO_MAX = 10; // the demo seller's own wallet funds each demo escrow
 const demoSeller = () => Keypair.fromSecret(process.env.SELLER_EUR_SECRET!);

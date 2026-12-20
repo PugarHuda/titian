@@ -40,8 +40,8 @@ export function AttestCheck() {
 
   return (
     <section className="panel mt">
-      <h2 data-i18n="">Check a reputation attestation</h2>
-      <p className="muted" data-i18n="">
+      <h2 suppressHydrationWarning data-i18n="">Check a reputation attestation</h2>
+      <p className="muted" suppressHydrationWarning data-i18n="">
         Another app can trust an account&apos;s Titian record without reading Soroban: /api/attest returns it signed by the anchor&apos;s
         SEP-1 SIGNING_KEY. Fetch one, or paste one you were given, and your browser checks it.
       </p>

@@ -2,6 +2,8 @@
 import { verifyJwt } from "@/lib/anchor";
 import { BuyFlow } from "@/components/BuyFlow";
 
+export const metadata = { title: "Deposit (SEP-24) · Titian" };
+
 export default async function Deposit({ searchParams }: PageProps<"/deposit">) {
   const sp = await searchParams;
   const token = typeof sp.token === "string" ? sp.token : "";

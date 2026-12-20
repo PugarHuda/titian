@@ -47,7 +47,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - **When a proof is impossible:** a staked, randomly drawn 2-of-3 jury with appeals, bonds and slashing decides.
 - **Any Stellar wallet** sees an ordinary anchor: SDF's anchor test suite runs against the live site every 6 hours
   on SEP-1, 6, 10, 12, 24, 31 and 38: 128 pass, 0 fail.
-- **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on the live contract.
+- **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on contract v1.3.1 (order #7, before the v1.4 switch).
 
 ```mermaid
 flowchart TD

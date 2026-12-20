@@ -5,6 +5,8 @@ import { gaianRates } from "@/lib/gaian";
 import { stats } from "@/lib/stats";
 import { treasuryReady, treasuryStatus } from "@/lib/treasury";
 
+export const metadata = { title: "The numbers, from the chain · Titian" };
+
 // The app moved to v1.4 on 2026-12-20; the v1.3.1 contract keeps its history (every order,
 // proof and ruling until then), shown here beside the live one.
 const V13 = "CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY";

@@ -57,12 +57,12 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
           [v.check.registered, "terms registered on the Titian contract"],
           [v.check.payee, "payee on Trustless Work matches the hash Titian checks"],
           [v.check.amount, "amount and currency match what Titian checks"],
-          [v.check.funded, "escrow funded in full"],
+          [v.check.funded, v.released ? "escrow was funded in full and has paid out" : "escrow funded in full"],
         ];
         const ok = rows.every(([x]) => x);
         return (
           <div className={ok ? "checks" : "checks bad"} role={ok ? undefined : "alert"}>
-            {!ok && <p><b>Do not pay this escrow.</b> What it says and what Titian will check differ, so an honest transfer could fail its proof.</p>}
+            {!ok && !v.released && <p><b>Do not pay this escrow.</b> What it says and what Titian will check differ, so an honest transfer could fail its proof.</p>}
             {/* the seller may take an unpaid escrow back at refundableAt: a transfer must be proven before then */}
             {ok && !v.released && !v.titian?.paid && v.refundableAt && (
               v.refundableAt - now < 2 * 3600
