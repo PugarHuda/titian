@@ -17,7 +17,7 @@ import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
 import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
 import { type Market, MARKETS, call, gaianReady, marketOf, marketsOf, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
-import { kv } from "./http.ts";
+import { kv, limited } from "./http.ts";
 import { submitFresh } from "./ramp.ts";
 import POLICY from "./fystack-policy.json" with { type: "json" };
 
@@ -203,6 +203,14 @@ export async function cashoutsOf(account: string) {
 }
 
 /** The treasury as anyone can see it: balance, policy, last deposits and refills. */
+/** Cash-outs per hour: six per signed-in account (what a person needs), thirty per address (a
+ *  farm of fresh accounts behind one IP). Each quote costs Gaian and the treasury a call. */
+export async function cashoutLimited(account: string, ip: string): Promise<string | null> {
+  if (await limited(`cashout:acct:${account}`, 6, 3600)) return "six cash-outs an hour per account";
+  if (await limited(`cashout:${ip}`, 30, 3600)) return "too many cash-outs from one address this hour";
+  return null;
+}
+
 /** The anchor is Gaian's customer here (it pays every QR from its own hot account), so the KYC that
  *  gates a payout is the anchor's, per market. Shown on /cashout so nobody has to take it on trust. */
 export async function gaianKyc() {

@@ -7,8 +7,8 @@
 //   GET  ?account=G…   -> that account's last cash-outs
 import { verifySession } from "@/lib/anchor";
 import { MARKETS, marketOf } from "@/lib/gaian";
-import { fail, ipOf, json, limited } from "@/lib/http";
-import { cashoutStatus, cashoutsOf, depositWithMemo, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
+import { fail, ipOf, json } from "@/lib/http";
+import { cashoutLimited, cashoutStatus, cashoutsOf, depositWithMemo, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
 
 export const maxDuration = 120;
 
@@ -35,7 +35,8 @@ export async function POST(req: Request) {
     }
     const s = verifySession(req);
     if (!s) return fail("sign in with SEP-10 first", 401);
-    if (await limited(`cashout:${ipOf(req)}`, 6, 3600)) return fail("six cash-outs an hour from one address", 429);
+    const busy = await cashoutLimited(s.sub, ipOf(req));
+    if (busy) return fail(busy, 429);
     const country = marketOf(b.country), m = MARKETS[country];
     const qr = typeof b.qr === "string" && b.qr.length < 600 ? b.qr : m.sample;
     const amount = Number(b.amount ?? m.amount);

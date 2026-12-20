@@ -1,9 +1,9 @@
 import { newTxId, verifySession } from "@/lib/anchor";
-import { fail, ipOf, json, kv, limited } from "@/lib/http";
+import { fail, ipOf, json, kv } from "@/lib/http";
 import { bindClassicWithdrawal } from "@/lib/sep31";
 import { METHODS, cors, methodOf } from "@/lib/sep6";
 import { MARKETS } from "@/lib/gaian";
-import { QR_METHODS, bindQrWithdrawal, quoteCashout, treasuryReady } from "@/lib/treasury";
+import { QR_METHODS, bindQrWithdrawal, cashoutLimited, quoteCashout, treasuryReady } from "@/lib/treasury";
 
 export async function GET(req: Request) {
   const auth = verifySession(req);
@@ -18,7 +18,8 @@ export async function GET(req: Request) {
     if (!treasuryReady()) return fail("QR withdrawals are not configured on this deployment", 503);
     const dest = q.get("dest");
     if (!dest) return json({ type: "non_interactive_customer_info_needed", fields: ["dest"] }, 403);
-    if (await limited(`cashout:${ipOf(req)}`, 6, 3600)) return fail("six cash-outs an hour from one address", 429);
+    const busy = await cashoutLimited(auth.sub, ipOf(req));
+    if (busy) return fail(busy, 429);
     const fiat = Number(q.get("dest_extra") ?? MARKETS[qrCountry].amount);
     if (!(fiat > 0) || fiat > MARKETS[qrCountry].max) return fail("dest_extra is the amount in the QR's currency, within the market's limit");
     try {
