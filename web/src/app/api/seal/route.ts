@@ -1,12 +1,20 @@
 // Seals a seller's payment account for a new offer: returns the hash the contract enforces
 // and a box only this anchor can open. Nothing is stored here.
+import { verifyJwt } from "@/lib/anchor";
 import { fail, json } from "@/lib/http";
 import { sealPayee } from "@/lib/seal";
 
 export async function POST(req: Request) {
-  const { payee } = await req.json();
+  const { payee, withdraw } = await req.json();
   const p = String(payee ?? "").trim();
-  if (!p || p.length > 200) return fail("enter the account buyers pay, up to 200 characters");
-  const { hash, box } = sealPayee(p);
+  if (!p || p.length > 200 || p.includes("\n")) return fail("enter the account buyers pay, up to 200 characters on one line");
+  // a SEP-24 withdrawal: its id goes into the box, which is how its status finds this offer
+  let ref: string | undefined;
+  if (withdraw) {
+    const t = verifyJwt<{ txid?: string; kind?: string }>(withdraw);
+    if (!t?.txid || t.kind !== "withdrawal") return fail("this withdrawal link has expired: start again from your wallet", 403);
+    ref = t.txid;
+  }
+  const { hash, box } = sealPayee(p, ref);
   return json({ hash: hash.toString("hex"), box: box.toString("hex") });
 }

@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { Keypair, WebAuth } from "@stellar/stellar-sdk";
 import { HORIZON_URL, PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
 import { readClient } from "./ramp.ts";
+import { openBox } from "./seal.ts";
 import { secretFor } from "./secrets.ts";
 
 const secret = () => {
@@ -67,17 +68,21 @@ export async function verifyChallenge(xdr: string, homeDomain: string): Promise<
 }
 
 // ---- SEP-24 transaction ids ----
-export function newTxId(account: string): string {
+// withdrawal ids end in "-w", and the MAC covers that, so a deposit id cannot be relabelled
+const idTag = (ts: string, nonce: string, account: string, w: boolean) =>
+  hmac(`${ts}|${nonce}|${account}${w ? "|w" : ""}`).subarray(0, 8).toString("hex");
+export function newTxId(account: string, kind: "deposit" | "withdrawal" = "deposit"): string {
   const ts = Date.now().toString(36);
   const nonce = randomBytes(6).toString("hex");
-  const tag = hmac(`${ts}|${nonce}|${account}`).subarray(0, 8).toString("hex");
-  return `${ts}-${nonce}-${tag}`;
+  const w = kind === "withdrawal";
+  return `${ts}-${nonce}-${idTag(ts, nonce, account, w)}${w ? "-w" : ""}`;
 }
+export const isWithdrawal = (id: string) => id.endsWith("-w");
 
 export function txIdValid(id: string, account: string): boolean {
-  const [ts, nonce, tag] = id.split("-");
-  if (!ts || !nonce || !tag) return false;
-  return hmac(`${ts}|${nonce}|${account}`).subarray(0, 8).toString("hex") === tag;
+  const [ts, nonce, tag, w, ...rest] = id.split("-");
+  if (!ts || !nonce || !tag || rest.length || (w !== undefined && w !== "w")) return false;
+  return idTag(ts, nonce, account, w === "w") === tag;
 }
 
 export const txRef = (id: string) => createHash("sha256").update(id).digest();
@@ -85,6 +90,7 @@ const startedAt = (id: string) => new Date(parseInt(id.split("-")[0], 36)).toISO
 
 /** SEP-24 transaction object, built from the on-chain status. */
 export async function sep24Transaction(id: string, origin: string, to = "") {
+  if (isWithdrawal(id)) return sep24Withdrawal(id, origin, to);
   const c = await readClient();
   const st = (await c.sep24_status({ caller: anchorKeypair().publicKey(), sep24_ref: txRef(id) })).result as
     | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; fee: bigint; disputed: boolean; updated: bigint }
@@ -108,4 +114,30 @@ export async function sep24Transaction(id: string, origin: string, to = "") {
     message: st.disputed && state === 1 ? `Titian order #${st.intent_id} is in dispute: the panel will decide` : `Titian order #${st.intent_id}`,
     ...(state !== 1 ? { completed_at: new Date(Number(st.updated) * 1000).toISOString() } : {}),
   };
+}
+
+/** A withdrawal is a cash-out offer the account made from the interactive page, found by the id
+ * sealed in its payee box. Its status follows the offer: waiting for buyers, then sold out. */
+async function sep24Withdrawal(id: string, origin: string, account: string) {
+  const base = { id, kind: "withdrawal", from: account, started_at: startedAt(id), more_info_url: `${origin}/sell` };
+  const c = await readClient();
+  const n = Number((await c.offer_count()).result);
+  // ponytail: reads every offer, newest first; index offers by seller once there are thousands
+  for (let i = n - 1; i >= 0; i--) {
+    const o = (await c.offer({ offer_id: BigInt(i) })).result as { seller: string; currency: string; payee_box: Buffer; available: bigint; locked: bigint; sold: bigint; closed: boolean; price_e7: bigint };
+    if (o.seller !== account || openBox(o.payee_box)?.ref !== id) continue;
+    const total = o.available + o.locked + o.sold;
+    const done = o.available === 0n && o.locked === 0n;
+    const status = done ? (o.sold > 0n ? "completed" : "expired") : "pending_external";
+    return {
+      ...base,
+      status,
+      amount_in: fmtUsdc(total),
+      amount_fee: "0",
+      message: done
+        ? o.sold > 0n ? `Cash-out offer #${i}: ${fmtUsdc(o.sold)} USDC paid out to your account` : `Cash-out offer #${i} closed, USDC back in your wallet`
+        : `Cash-out offer #${i}: ${fmtUsdc(o.sold)} of ${fmtUsdc(total)} USDC paid out; buyers pay your account in ${o.currency} and prove it`,
+    };
+  }
+  return { ...base, status: "incomplete" };
 }

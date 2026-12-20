@@ -234,12 +234,19 @@ SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/s
 short per-account list in Redis, and the status of each comes from the contract.
 
 The SDF anchor test suite (`npx @stellar/anchor-tests --home-domain https://titian-six.vercel.app --seps 1 10 24`)
-passes every SEP-1, SEP-10 and SEP-24 deposit test. The only failures are the nine withdraw tests, because Titian is
-deposit-only by design (see below). Getting there took four fixes:
+passes all 39 SEP-1, SEP-10 and SEP-24 tests, deposit and withdraw. Getting there took five fixes:
 - SEP-10 accepts non-master signers up to the account's medium threshold.
 - The TOML gained `anchor_asset_type`.
 - Transactions carry `to`.
 - `/sep24/transactions` returns history.
+- SEP-24 withdraw (below).
+
+**SEP-24 withdraw, with no custody.** A wallet's withdrawal opens `/withdraw`, where the user's own wallet signs a
+cash-out offer: their USDC stays in the escrow under their own name, and a local buyer who pays their bank and proves
+it takes it. The anchor never holds the USDC. The withdrawal id is sealed with the payee in the offer's `payee_box`, so
+`/sep24/transaction` finds the offer on-chain and reports `incomplete`, then `pending_external` while buyers fill it,
+then `completed` (or `expired` if the user closes it). `node scripts/sep24-withdraw.ts https://titian-six.vercel.app`
+runs it end to end on testnet: offer #8, settled in tx `a8bf17b4…`.
 
 On SEP-12, 31 and 38 (`--seps 12 31 38` with a `--sep-config`), the TOML, auth and customer tests pass, and SEP-12
 customers are told apart by memo. The suite's remaining tests assume a different anchor:
@@ -353,8 +360,9 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   with a stake, and the draw is random, but with only five members a determined attacker could join with several
   accounts. Production needs a bigger pool and stake weighting. Their power is bounded by the contract: k of them can only decide
   between the buyer and the seller of a frozen order.
-- **Cash-out runs through the web app, not SEP-24 withdraw.** A wallet-initiated withdraw would mean the anchor takes
-  custody of the USDC first. Titian keeps the user's USDC in the user's own offer instead.
+- **SEP-24 withdraw needs a wallet that can sign in the popup** (Freighter, xBull, Lobstr…): the user signs their own
+  cash-out offer rather than sending USDC to the anchor, so the anchor never takes custody. A wallet that only knows the
+  classic "send to withdraw_anchor_account" flow cannot finish it yet.
 - **Open risks.** Anyone can reserve liquidity and never pay. That is bounded by the 1-hour expiry, one open order per
   (caller, recipient), SEP-10 sign-in on the web, and buyer limits that start at 100 USDC. A production version would
   add a small buyer deposit. Seller KYC and AML are out of scope for this prototype.

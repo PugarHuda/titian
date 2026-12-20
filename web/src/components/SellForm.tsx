@@ -18,14 +18,14 @@ const sign = (xdr: string, address: string) => signWith(address, xdr);
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-export function SellForm() {
+export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; account: string; amount?: string } } = {}) {
   const [addr, setAddr] = useState("");
   const [usdc, setUsdc] = useState<number | null>(null);
-  const [mode, setMode] = useState<"sell" | "cashout">("sell");
+  const [mode, setMode] = useState<"sell" | "cashout">(w24 ? "cashout" : "sell");
   const [currency, setCurrency] = useState("EUR");
   const [fair, setFair] = useState<number | null>(null);
   const [price, setPrice] = useState("");
-  const [amount, setAmount] = useState("100");
+  const [amount, setAmount] = useState(w24?.amount ?? "100");
   const [rail, setRail] = useState("demo");
   const [payee, setPayee] = useState("");
   const [busy, setBusy] = useState("");
@@ -130,7 +130,8 @@ export function SellForm() {
   });
 
   const createOffer = () => run("offer", async () => {
-    const s = await fetch("/api/seal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payee }) }).then((r) => r.json());
+    if (w24 && addr !== w24.account) throw new Error(`Connect the account that started this withdrawal (${w24.account.slice(0, 4)}…${w24.account.slice(-4)}).`);
+    const s = await fetch("/api/seal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payee, withdraw: w24?.token }) }).then((r) => r.json());
     if (s.error) throw new Error(s.error);
     const c = await walletClient(addr, (x) => sign(x, addr));
     const tx = await c.create_offer({
