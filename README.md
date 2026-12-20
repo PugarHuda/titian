@@ -11,6 +11,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
 - Demo video (3:07): https://youtu.be/0Maf6E6wIkU
+- Judge mode in 86 seconds, every step on testnet: https://youtu.be/nLsOD7AY-Z4 (or run it yourself at https://titian-six.vercel.app/judge)
 - Live app: https://titian-six.vercel.app (Stellar testnet)
 - Escrow contract: [`CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY`](https://stellar.expert/explorer/testnet/contract/CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY)
 - Anchor home domain for wallets: `titian-six.vercel.app`
@@ -49,7 +50,7 @@ flowchart TD
 **One minute instead:** https://titian-six.vercel.app/judge → **Run the whole tour**. It plays a new user on testnet:
 a test wallet reserves a seller's USDC, tries the five attacks below (the contract refuses each and names the
 check), settles with a proof, opens a dispute on a second order, and cashes out through SEP-6, linking every
-transaction. A recording of one run (86 s, no narration): [`docs/judge-mode.mp4`](docs/judge-mode.mp4). The steps
+transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
 below do the same by hand.
 
 1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
