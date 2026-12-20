@@ -10,6 +10,7 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "Recycle": "Daur ulang",
     "Use a passkey instead of a wallet": "Pakai passkey, tanpa wallet",
     "Passkey wallet {a}: the same passkey always opens this account": "Wallet passkey {a}: passkey yang sama selalu membuka akun ini",
     "A Fystack MPC wallet of your own, run by the anchor: its key is split between signers and never sits in one place. Anything you take out can only go back to the account you signed in with, and waits for the approval group.": "Wallet MPC Fystack milikmu sendiri, dijalankan anchor: kuncinya dibagi antar penandatangan dan tidak pernah ada di satu tempat. Apa pun yang kamu tarik hanya bisa kembali ke akun yang kamu pakai masuk, dan menunggu grup persetujuan.",
@@ -112,6 +113,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "Recycle": "Reciclar",
     "Use a passkey instead of a wallet": "Usar uma passkey em vez de carteira",
     "Passkey wallet {a}: the same passkey always opens this account": "Carteira passkey {a}: a mesma passkey sempre abre esta conta",
     "A Fystack MPC wallet of your own, run by the anchor: its key is split between signers and never sits in one place. Anything you take out can only go back to the account you signed in with, and waits for the approval group.": "Uma carteira MPC Fystack só sua, operada pela âncora: a chave é dividida entre signatários e nunca fica num só lugar. O que você retirar só pode voltar para a conta com que entrou, e espera o grupo de aprovação.",

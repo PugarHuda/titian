@@ -10,7 +10,7 @@ import { signIn } from "@/lib/wallet";
 import { useT } from "./Lang";
 
 type Row = { title: string; text: string; ok?: boolean; link?: [string, string] };
-type Offer = { id: number; currency: string; available: number; min: number; max: number; paused: boolean; gated: boolean };
+type Offer = { id: number; seller: string; currency: string; available: number; min: number; max: number; paused: boolean; gated: boolean };
 type Offers = { offers: Offer[]; jurorStake?: number; pool?: string[] };
 const ATTACKS = ["underpay", "stranger", "other", "old", "forge"] as const;
 
@@ -29,6 +29,7 @@ export function JudgeTour() {
 
   async function run() {
     setRows([]); setErr(""); setBusy(true);
+    fetch("/api/liquidity", { method: "POST" }).catch(() => {}); // tops the demo EUR float up if it runs low
     try {
       // 1. a wallet, as a new user would have
       const kp = Keypair.random();
@@ -117,6 +118,17 @@ export function JudgeTour() {
         add({ title: "Paid out (Gaian)", text: `Fystack credited the deposit (${c.deposit.status}); the anchor paid the PIX code with ${c.usdc} USDC through Gaian: ${c.gaian.statusLabel}.`, ok: c.gaian.statusLabel === "completed", link: [`${EXPERT}/tx/${c.payment}`, "payment"] });
         const rf = c.refill;
         add({ title: "Treasury refill (Fystack policy)", text: rf.error ? `Refused by policy: ${rf.error}` : rf.auto_approved ? `The treasury refilled the anchor by ${c.usdc} USDC on its own: the policy allows small refills to the anchor's account (${rf.status.toLowerCase()}).` : `Refill of ${c.usdc} USDC is ${rf.status.replaceAll("_", " ").toLowerCase()}: Fystack waits for the approval group before treasury money moves.`, ok: !rf.error, link: ["/api/treasury", "treasury"] });
+      }
+
+      // last: give the test wallet's leftover USDC back to the demo seller, so the next run finds liquidity
+      const left = (await h.loadAccount(kp.publicKey())).balances.find((b) => "asset_code" in b && b.asset_code === "USDC")?.balance;
+      if (left && Number(left) > 0) {
+        const back = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+          .addOperation(Operation.payment({ destination: offer.seller, asset: usdc, amount: left }))
+          .setTimeout(60).build();
+        back.sign(kp);
+        const sent = await h.submitTransaction(back);
+        add({ title: "Recycle", text: `The test wallet's ${Number(left)} leftover USDC went back to the demo seller, so the next run finds the same liquidity.`, ok: true, link: [`${EXPERT}/tx/${sent.hash}`, "transaction"] });
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
