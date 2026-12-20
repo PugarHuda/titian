@@ -10,6 +10,23 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
+> **In 30 seconds.** Press one button at https://titian-six.vercel.app/judge: a new test user buys USDC with a proven
+> transfer, five forged proofs are refused by the contract, a dispute goes to the staked jury, and USDC is cashed out
+> to a PIX QR code through Fystack and Gaian, each step linked to its testnet transaction.
+>
+> | Part | Status |
+> |---|---|
+> | Soroban escrow + on-chain proof check (v1.4.0, attested build) | **Real**, Stellar testnet |
+> | SEP-1/6/10/12/24/31/38 anchor | **Real**, SDF's anchor test suite passes every 6 h |
+> | Reflector (price band, XLM bound), Trustless Work escrow | **Real**, testnet |
+> | Fystack MPC treasury + policy, Gaian QR payouts (PIX, VietQR, QRIS, QR Ph, PromptPay) | **Real APIs**, sandbox money |
+> | PayPal rail proven by Reclaim's public attestor | **Real**, PayPal sandbox |
+> | "Titian Demo Bank" rail | **Simulated**: a test attestor key, trusted only for that rail |
+> | Order book liquidity | Seeded by the team (testnet) |
+>
+> Honest labels: the proofs are zkTLS attestations (Reclaim) verified on-chain with secp256k1 recovery, not a ZK
+> circuit verified on Soroban; the passkey wallet derives a Stellar key with WebAuthn PRF, not a smart wallet.
+
 - Demo video (4:53, every click real on testnet, chapters in the description): https://youtu.be/j-xZYz-5G2U (the earlier 3:07 cut: https://youtu.be/0Maf6E6wIkU)
 - Judge mode in 86 seconds, every step on testnet: https://youtu.be/nLsOD7AY-Z4 (or run it yourself at https://titian-six.vercel.app/judge)
 - Live app: https://titian-six.vercel.app (Stellar testnet)
@@ -67,7 +84,7 @@ below do the same by hand.
    press **Try the real PayPal proof**.
 6. `cargo test` in `contracts/ramp` (52 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
    against Reclaim's public attestor, and one of those is a PayPal payment.
-7. **A real rail, end to end, on the current contract:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #7
+7. **A real rail, end to end** (on contract v1.3.1, the app's until 2026-12-20; v1.4's offer #2 is the same PayPal rail): offer #2 sold USDC for PayPal (sandbox) dollars. Order #7
    was paid with a real 2.00 USD sandbox payment (`6KU7280522920972N`). Reclaim's public attestor proved it, the proof
    went through the site's public relay (`/api/reclaim/callback`, which holds no say over the result), and the
    contract checked it and released the USDC in tx
@@ -299,75 +316,8 @@ this way and holds 0 XLM.
 
 ### A stateless anchor (SEP-1, 6, 10, 12, 24, 31, 38)
 
-The anchor server (`web/src/app/{.well-known,auth,kyc,sep6,sep24,sep31,sep38}`) implements SEP-1, SEP-6, SEP-10,
-SEP-12, SEP-24, SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
-short per-account list in Redis, and the status of each comes from the contract.
+Moved to [`docs/anchor.md`](docs/anchor.md) to keep this README short.
 
-**SEP-6, for wallets and exchanges that call an API instead of opening a page.** `GET /sep6/deposit` reserves the
-cheapest seller that can fill the order (the same checks and relay as the page) and returns that seller's account
-and the exact amount in `instructions`; the buyer proves the transfer at the link in `how`. If nothing can be
-reserved yet (no seller, no USDC trustline, an order already open), the transaction still exists, as
-`incomplete`, and the link finishes it. `GET /sep6/withdraw` is the classic path: USDC to the anchor with a hash memo,
-listed as a one-buyer cash-out offer to `dest`. Funding methods map to payout currencies (SEPA → EUR, PIX → BRL, …).
-Status and history are the SEP-24 records. End to end: `node web/scripts/sep6-wallet.ts https://titian-six.vercel.app`.
-
-The SDF anchor test suite, on SEP-1, 6, 10, 12, 24, 31 and 38 with deposit and withdraw: 128 of 138 tests pass and
-none fail. The other 10 are skipped by the suite because they need a transaction id supplied by hand. The
-[`live` workflow](.github/workflows/live.yml) runs it against the deployment every 6 hours with a fresh key, next to
-four wallet journeys (a SEP-24 deposit, a SEP-31 payout, a classic SEP-24 withdrawal and a SEP-6 deposit and withdrawal) played end to end on testnet:
-
-```
-npx @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 6 10 12 24 31 38 -c docs/anchor-tests.json
-```
-
-(Put any funded testnet secret in `31.sendingAnchorClientSecret` first. SEP-10's challenge check compares the
-challenge's start time with the tester's clock, so a clock running a second slow fails that one test.)
-Getting there took these fixes:
-- SEP-10 accepts non-master signers up to the account's medium threshold.
-- The TOML gained `anchor_asset_type`.
-- Transactions carry `to`.
-- `/sep24/transactions` returns history.
-- SEP-24 withdraw (below).
-- SEP-38 prices both directions. USDC → fiat is the rate a cash-out offer lists at (the oracle's), with the 0.25%
-  protocol fee shown as coming out of the sold USDC on release.
-- SEP-12 answers `NEEDS_INFO` for a customer nobody has registered, with only optional fields: one `PUT` registers it.
-  That one bit (that a `PUT` happened) is the only thing kept per customer, in Redis, for 30 days.
-
-**SEP-24 withdraw, with no custody.** A wallet's withdrawal opens `/withdraw`, where the user's own wallet signs a
-cash-out offer: their USDC stays in the escrow under their own name, and a local buyer who pays their bank and proves
-it takes it. The anchor never holds the USDC. The withdrawal id is sealed with the payee in the offer's `payee_box`, so
-`/sep24/transaction` finds the offer on-chain and reports `incomplete`, then `pending_external` while buyers fill it,
-then `completed` (or `expired` if the user closes it). `node scripts/sep24-withdraw.ts https://titian-six.vercel.app`
-runs it end to end on testnet: offer #8, settled in tx `a8bf17b4…`.
-
-SEP-12 customers on one shared account are told apart by memo.
-
-The anchor works without a database in these ways:
-
-- SEP-24 transaction ids are HMAC-tagged, so the server can check them without storing them.
-- Each deposit's status (`pending_user_transfer_start` → `completed` / `expired`) is written to the escrow contract
-  under `sha256(id)`, namespaced by the anchor's address. `GET /sep24/transaction` reads it back from the chain.
-- Anyone can audit every deposit this anchor has ever handled, straight from the contract. Fees show up as
-  `amount_fee`, and a disputed deposit shows as `on_hold`.
-- SEP-38 prices come from the cheapest live offer that can fill the order. A firm quote's id is a signed token that
-  carries the quote, so nothing is stored. A SEP-24 deposit started with `quote_id` reserves exactly the quoted offer
-  and size.
-- **SEP-31 receive.** A sending anchor registers the receiver with SEP-12 (`sep31-receiver-brl` and so on, one type per
-  corridor) and gets back an id that *is* the receiver's account, sealed for Titian. It posts the transaction, pays
-  USDC with the given hash memo, and Titian lists that USDC as a cash-out offer at the oracle rate with the receiver as
-  payee. The first local buyer pays the receiver and proves it to the escrow; the SEP-31 status moves from
-  `pending_sender` to `pending_receiver` to `completed`. If no local buyer pays the receiver within 2 days, Titian
-  closes the payout and returns the USDC to the sending anchor with the same memo (`refunded`, with a `refunds` object). The only state, which offer a payment became, is a data entry
-  on the anchor's own account, claimed with a sequence-number check so two server instances cannot list one payment
-  twice. On testnet the payouts list on the simulated demo rail, like every demo purchase; `SEP31_RAIL_<CUR>` points a
-  corridor at a real Reclaim rail. `node web/scripts/sep31-sender.ts https://titian-six.vercel.app` runs the whole thing.
-- SEP-12 answers `ACCEPTED` with no fields: on-chain buyer limits take the place of KYC at these sizes, and wallets
-  that check SEP-12 before a deposit get a clear answer instead of a missing server.
-
-This was tested end to end with **SDF's demo wallet**. It discovered Titian from `stellar.toml`, signed in with
-SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with the USDC in its balance:
-
-![SDF demo wallet showing a completed Titian deposit](docs/sdf-demo-wallet-completed.png)
 
 ## Stellar features used
 
@@ -633,92 +583,13 @@ environment. Gaian's direct bank transfer payouts are production-only, so QR cod
 
 ## Security review
 
-We ran an independent review of the contract before the deadline. Every finding below is fixed and covered by a test,
-and the contract was redeployed:
+Moved to [`docs/security-review.md`](docs/security-review.md) to keep this README short.
 
-- **Critical: nested look-alike fields.** The claim parser took the first `"key":"` it found anywhere in the context.
-  An attestor signs whatever context the claimant hands it, so a claimant could add
-  `{"a":{"targetAmount":"99999",…}}` ahead of the real fields and settle any order with a 0.01 payment.
-  - The parser now walks the JSON. `contextMessage` and `providerHash` are read only at the top level, and payment
-    fields only inside `extractedParameters`. Duplicate keys are refused.
-  - Test: `nested_lookalike_fields_cannot_shadow_the_real_ones`.
-- **Medium: one transfer, two rail versions.** The nullifier was keyed by provider hash, so registering a new version
-  of a rail let one transfer settle again. It is now keyed by the payee.
-- **Medium: stale oracle.** A stalled Reflector feed kept pricing orders. Prices older than 3 days are now refused
-  (forex feeds pause over weekends).
-- **Medium: strangers spending a buyer's record.** Anyone could open orders in another buyer's name, earning that
-  buyer strikes or borrowing their limit. The recipient now signs too, unless the offer's gate (the anchor, after
-  SEP-10) opens the order.
-- **High, addressed: jury capture.** Sock-puppet jurors could rule for each other's fake orders and ratchet up buyer
-  limits.
-  - A panel ruling no longer counts toward a buyer's limit.
-  - Large orders can be appealed to a fresh panel, and a captured first panel that is overturned loses its stake.
-  - Outstaking every honest juror in both rounds is still possible with enough money, so the testnet pool is called
-    out as team-run above.
-- **Second pass, on the appeal code itself**, all fixed and tested:
-  - The insurance top-up could be drained by a colluding seller and buyer; it is now capped by the seller's own
-    contributions.
-  - A seller could dodge a ruling by releasing by hand.
-  - An appeal bond could be stranded if a late proof settled the order.
-  - An appeal panel could be smaller than the panel it overturns.
-- **Fixed in v1.4, which runs on testnet as a second contract: votes were public while a panel was still voting.** A later
-  juror could see the earlier votes and follow them, which weakens the coherence incentive. `main` now has
-  commit-reveal voting as in Kleros: `commit_vote` posts sha256(juror ‖ order ‖ vote ‖ salt), and `reveal_vote` opens
-  only once every juror has committed or 12 hours have passed, after which nobody can commit. The commitment names
-  its juror, so copying someone else's does not work. Tests: `votes_stay_sealed_until_the_panel_has_committed`,
-  `a_juror_who_never_commits_cannot_hold_the_panel_up`, and every earlier panel test now votes this way.
-- **Same, for liquidity griefing: a refundable buyer deposit.** `set_buyer_deposit` lets a seller ask for up to 10% of
-  each order, locked while it is open, returned when it ends any other way, and paid to the seller if the buyer lets
-  it expire or loses it to the panel. Test: `a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry`.
-- **Both are live in the app's contract.** The contract has no upgrade function, by design, so v1.4 is a new
-  deployment: first as a test instance,
-  [`CCKT5L4Q…`](https://stellar.expert/explorer/testnet/contract/CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V),
-  then, on 2026-12-20, as the app's contract (`CAZOT6X7…`, tag `v1.4.0`). Jurors on /disputes now seal a vote (only
-  its hash goes on-chain; the salt stays in their browser, `voteCommitment` in `web/src/lib/ramp.ts` hashes exactly as
-  the contract does, `web/test/vote.test.ts`) and reveal it once the panel has sealed. PayPal, a rail where payments
-  can be clawed back, is limited to half of a buyer's limit (`set_rail_risk`).
-  `scripts/v14-testnet.sh` played both features on the test instance, and
-  [`docs/v14-testnet.md`](docs/v14-testnet.md) links each of the 16 transactions. In that run a buyer who let an order
-  expire lost the 0.50 USDC deposit to the seller. An early reveal was refused (error 43), and so was a juror who
-  revealed a different vote than it committed (error 45). Two revealed votes then ruled for the buyer, and a second
-  dispute ended by mediation (below) with no vote.
-- **Also in v1.4, after Bisq, Peach and zkp2p:**
-  - *Mediation before the panel* (`propose_split` / `accept_split`): either owner of a disputed order offers a split,
-    the other accepts, and it settles with no vote, fee, slash or strike. Only the recipient and the seller can agree
-    to one; an anchor acting for the buyer cannot give the buyer's money away. Played on testnet in the run above.
-  - *Limits by rail risk* (`set_rail_risk`): a rail whose payments can be reversed gets a smaller share of each
-    buyer's limit. Test: `risky_rails_get_a_smaller_share_of_the_buyer_limit`.
-  - *Post-settlement hooks* (`set_hook`): the buyer names a contract (a swap, a vault) that may pull the USDC in
-    `on_settle`; whatever it does not take, and everything if it fails, goes to the buyer, so a broken hook cannot
-    hold up a settlement. Test: `a_buyer_can_route_the_usdc_into_a_contract_and_a_broken_hook_still_pays_them`.
-    A Soroswap hook is the obvious first one; it is not written.
-- **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
-  stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
-  `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
 
 ## Things we learned the hard way
 
-Notes for the next team building on Soroban:
+Moved to [`docs/lessons.md`](docs/lessons.md) to keep this README short.
 
-- **The PRNG seed differs between simulation and execution.** Our first jury draw wrote only the jurors it drew.
-  Simulation drew one set, the real run drew another, and the transaction failed with
-  `INVOKE_HOST_FUNCTION_RESOURCE_LIMIT_EXCEEDED` because it wrote entries outside its footprint. Keep the
-  footprint independent of `env.prng()`: `draw_panel` now updates every eligible juror and only the values depend
-  on the draw. The pool is capped at 30 so that footprint stays bounded.
-- **`signAndSend` in stellar-sdk 17 resolves when the transaction FAILED.** Only reading `.result` throws, so code
-  that keeps just the hash reports success. `web/src/lib/ramp.ts` patches it once for every client.
-- **Reflector's `twap()` and cross-price functions are gone** from the live contracts (`MissingValue`). Average
-  `prices(asset, n)` yourself. Ours weights each record by how long it was current.
-- **Reclaim moved to Builder** (build.reclaimprotocol.org). New accounts use an org token and signed callbacks, and
-  proofs arrive as a JWS whose payload holds `results[].requests[].proof`. The claim format the contract verifies is
-  unchanged.
-- **Why there is no SNARK yet.** Protocol 25 brought BN254 pairings to Soroban (testnet runs protocol 30), so a
-  Groth16 verifier fits in a contract. The useful circuit, though, would check the attestor's secp256k1 signature
-  and keccak digest over the TLS claim, millions of constraints, so that the settlement transaction no longer
-  carries the transfer record. A toy circuit would add a checkbox, not privacy, so the contract verifies the
-  attestation directly, and we say so.
-- **Testnet per-transaction limits** (200 reads, 200 writes, 400 footprint entries) are what bound the juror pool
-  and the open-intent scan, not gas.
 
 ## Roadmap
 
