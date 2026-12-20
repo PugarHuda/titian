@@ -10,6 +10,7 @@ export async function GET() {
       ...currencies.map((c) => ({
         asset: fiatAsset(c),
         sell_delivery_methods: [{ name: "bank_transfer", description: "Pay a peer seller by bank transfer, proven with zkTLS" }],
+        buy_delivery_methods: [{ name: "bank_transfer", description: "A local buyer pays your bank and proves it with zkTLS" }],
       })),
     ],
   });

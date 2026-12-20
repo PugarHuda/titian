@@ -233,13 +233,24 @@ The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep31,sep38}`) imple
 SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
 short per-account list in Redis, and the status of each comes from the contract.
 
-The SDF anchor test suite (`npx @stellar/anchor-tests --home-domain https://titian-six.vercel.app --seps 1 10 24`)
-passes all 39 SEP-1, SEP-10 and SEP-24 tests, deposit and withdraw. Getting there took five fixes:
+The SDF anchor test suite passes all 49 tests for SEP-1, 10, 12, 24, 31 and 38, deposit and withdraw:
+
+```
+npx @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c docs/anchor-tests.json
+```
+
+(Put any funded testnet secret in `sendingAnchorClientSecret` first. SEP-10's challenge check compares the
+challenge's start time with the tester's clock, so a clock running a second slow fails that one test.)
+Getting there took these fixes:
 - SEP-10 accepts non-master signers up to the account's medium threshold.
 - The TOML gained `anchor_asset_type`.
 - Transactions carry `to`.
 - `/sep24/transactions` returns history.
 - SEP-24 withdraw (below).
+- SEP-38 prices both directions. USDC → fiat is the rate a cash-out offer lists at (the oracle's), with the 0.25%
+  protocol fee shown as coming out of the sold USDC on release.
+- SEP-12 answers `NEEDS_INFO` for a customer nobody has registered, with only optional fields: one `PUT` registers it.
+  That one bit (that a `PUT` happened) is the only thing kept per customer, in Redis, for 30 days.
 
 **SEP-24 withdraw, with no custody.** A wallet's withdrawal opens `/withdraw`, where the user's own wallet signs a
 cash-out offer: their USDC stays in the escrow under their own name, and a local buyer who pays their bank and proves
@@ -248,13 +259,7 @@ it takes it. The anchor never holds the USDC. The withdrawal id is sealed with t
 then `completed` (or `expired` if the user closes it). `node scripts/sep24-withdraw.ts https://titian-six.vercel.app`
 runs it end to end on testnet: offer #8, settled in tx `a8bf17b4…`.
 
-On SEP-12, 31 and 38 (`--seps 12 31 38` with a `--sep-config`), the TOML, auth and customer tests pass, and SEP-12
-customers are told apart by memo. The suite's remaining tests assume a different anchor:
-- SEP-12 expects KYC collection (a new customer must be `NEEDS_INFO`). Titian needs no KYC below its on-chain buyer
-  limits.
-- SEP-38 prices selling the Stellar asset for fiat, with a non-zero fee. Titian quotes the deposit direction, fiat
-  for USDC.
-- The SEP-31 tests depend on those two.
+SEP-12 customers on one shared account are told apart by memo.
 
 The anchor works without a database in these ways:
 
@@ -456,7 +461,6 @@ Notes for the next team building on Soroban:
 - **Passkey wallets and SEP-45** web auth for buyers who have no wallet.
 - **zk-email (DKIM) proofs** of bank notification emails, for banks that no attestor can log in to.
 - **A second, self-hosted attestor**, so rails can require 2-of-2 instead of trusting Reclaim alone.
-- **SEP-38 sell side** (USDC → fiat quotes), which the remittance cash-out offers already make possible.
 - **Post-settlement hooks**, as in zkp2p v2: a buyer names a contract to call with the USDC (swap, deposit, pay).
 - **Mainnet checklist:** an external audit; an admin key in a multisig or behind a timelock; a juror pool that the
   team does not run; real Reflector feeds for every currency; and rate limits on the anchor moved to Redis.

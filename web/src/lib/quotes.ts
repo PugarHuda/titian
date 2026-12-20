@@ -43,3 +43,30 @@ export async function priceOrder(currency: string, sell?: number, buy?: number) 
     fee: { total: r(fee, 7), asset: USDC_ASSET },
   };
 }
+
+/** The sell side, USDC -> fiat: a cash-out offer (SEP-24 withdraw, or a SEP-31 payout) lists at
+ * the oracle rate. The buyer pays fiat for all of it; the protocol fee comes out of the sold USDC
+ * on release, so total_price is the oracle rate and `price` is the rate before that fee. */
+export async function priceSell(currency: string, sell?: number, buy?: number) {
+  const [fairE7, bps] = await Promise.all([readClient().then((c) => c.fair_price({ currency })).then((x) => Number(x.result)), feeBps()]);
+  const fair = fairE7 / 1e7;
+  if (!(fair > 0)) return null;
+  const buyAmt = buy ?? Math.floor((sell ?? 0) * fair * 100) / 100;
+  const sellAmt = sell ?? Math.ceil(((buy ?? 0) / fair) * 1e7) / 1e7;
+  const fee = (sellAmt * bps) / 10_000;
+  return {
+    price: r((sellAmt - fee) / buyAmt, 7),
+    total_price: r(sellAmt / buyAmt, 7),
+    sell_amount: sellAmt.toFixed(7),
+    buy_amount: buyAmt.toFixed(2),
+    fee: { total: r(fee, 7), asset: USDC_ASSET },
+  };
+}
+
+/** Either direction between a fiat and USDC, from SEP-38's sell_asset / buy_asset. */
+export async function pricePair(sellAsset: string | null, buyAsset: string | null, sell?: number, buy?: number) {
+  const fiatIn = fiatOf(sellAsset), fiatOut = fiatOf(buyAsset);
+  if (fiatIn && buyAsset === USDC_ASSET) return priceOrder(fiatIn, sell, buy);
+  if (fiatOut && sellAsset === USDC_ASSET) return priceSell(fiatOut, sell, buy);
+  return undefined;
+}

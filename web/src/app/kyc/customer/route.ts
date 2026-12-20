@@ -3,7 +3,7 @@
 // SEP-31 receivers are the exception: their payout account is what the customer record is
 // for. It is not stored: the returned id is the account itself, sealed for this anchor.
 import { verifyJwt } from "@/lib/anchor";
-import { body, fail, json } from "@/lib/http";
+import { body, fail, json, kv } from "@/lib/http";
 import { CORRIDORS, openReceiver, receiverId, receiverType } from "@/lib/sep31";
 
 const auth = (req: Request) => verifyJwt(req.headers.get("authorization"));
@@ -23,8 +23,22 @@ export async function GET(req: Request) {
     });
   }
   // a shared (custodial) account tells its customers apart by memo, as SEP-12 asks
-  const self = id && (id === t.sub || id.startsWith(`${t.sub}:`)) ? id : customerId(t.sub, q.get("memo"));
-  return json({ id: self, status: "ACCEPTED", fields: {}, message: "No KYC needed: purchases are capped on-chain per account" });
+  // ponytail: the one bit kept per customer, that a PUT happened (Redis, 30 days); without Redis, everyone is registered
+  const own = id && (id === t.sub || id.startsWith(`${t.sub}:`)) ? id : null;
+  const known = own ?? customerId(t.sub, q.get("memo"));
+  const put = own ? 1 : ((await kv([["EXISTS", `titian:kyc:${known}`]]))?.[0] ?? 1);
+  if (put) {
+    const id = known;
+    return json({ id, status: "ACCEPTED", fields: {}, message: "No KYC needed: purchases are capped on-chain per account" });
+  }
+  // not registered yet: one PUT, with no required fields, registers it (the id is derived, not stored)
+  return json({
+    status: "NEEDS_INFO",
+    fields: {
+      first_name: { type: "string", description: "First name (optional: no KYC below the on-chain limits)", optional: true },
+      last_name: { type: "string", description: "Last name (optional)", optional: true },
+    },
+  });
 }
 
 export async function PUT(req: Request) {
@@ -37,12 +51,17 @@ export async function PUT(req: Request) {
     if (account.length < 3 || account.length > 120) return fail("bank_account_number is required for a receiver");
     return json({ id: receiverId(cur, account) }, 202);
   }
-  return json({ id: customerId(t.sub, b.memo) }, 202);
+  const id = customerId(t.sub, b.memo);
+  await kv([["SET", `titian:kyc:${id}`, "1", "EX", String(30 * 86400)]]);
+  return json({ id }, 202);
 }
 
 const customerId = (account: string, memo?: string | null) => (memo ? `${account}:${String(memo).slice(0, 64)}` : account);
 
 export async function DELETE(req: Request) {
-  if (!auth(req)) return fail("SEP-12 needs a SEP-10 token", 403);
+  const t = auth(req);
+  if (!t) return fail("SEP-12 needs a SEP-10 token", 403);
+  const memo = new URL(req.url).searchParams.get("memo") ?? (await body(req).catch(() => ({}) as Record<string, string>)).memo;
+  await kv([["DEL", `titian:kyc:${customerId(t.sub, memo)}`]]);
   return new Response(null, { status: 200 });
 }

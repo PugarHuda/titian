@@ -11,8 +11,9 @@ export async function POST(req: Request) {
   // a SEP-38 firm quote pins the offer and the size
   let preset = b.amount ? `&amount=${encodeURIComponent(b.amount)}` : "";
   if (b.quote_id) {
-    const q = verifyJwt<{ quote: { offerId: number; buy_amount: string; fee: { total: string } } }>(b.quote_id, "quote");
+    const q = verifyJwt<{ quote: { offerId: number; buy_amount: string; fee: { total: string }; buy_asset: string } }>(b.quote_id, "quote");
     if (!q || q.sub !== account) return fail("quote_id is unknown or expired");
+    if (q.quote.offerId === undefined) return fail("quote_id is a USDC -> fiat quote, not a deposit quote");
     const gross = (Number(q.quote.buy_amount) + Number(q.quote.fee.total)).toFixed(7);
     preset = `&offer=${q.quote.offerId}&amount=${gross}`;
   }

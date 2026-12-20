@@ -1,0 +1,47 @@
+{
+ "12": {
+  "customers": {
+   "toBeCreated": {
+    "first_name": "John",
+    "last_name": "Doe",
+    "email_address": "john@email.com",
+    "bank_account_number": "456"
+   },
+   "sendingClient": {
+    "first_name": "Allie",
+    "last_name": "Grater",
+    "email_address": "allie@email.com",
+    "type": "sep31-sender"
+   },
+   "receivingClient": {
+    "first_name": "Lee",
+    "last_name": "Sun",
+    "email_address": "lee@email.com",
+    "bank_account_number": "pix:lee@banco",
+    "type": "sep31-receiver-brl"
+   },
+   "toBeDeleted": {
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "email_address": "jane@email.com"
+   }
+  },
+  "createCustomer": "toBeCreated",
+  "deleteCustomer": "toBeDeleted",
+  "sameAccountDifferentMemos": [
+   "sendingClient",
+   "receivingClient"
+  ]
+ },
+ "31": {
+  "sendingAnchorClientSecret": "S...a funded testnet secret",
+  "sendingClientName": "sendingClient",
+  "receivingClientName": "receivingClient",
+  "transactionFields": {}
+ },
+ "38": {
+  "contexts": [
+   "sep31"
+  ]
+ }
+}
