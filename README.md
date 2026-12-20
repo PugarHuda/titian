@@ -13,7 +13,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - Demo video (3:07): https://youtu.be/0Maf6E6wIkU
 - Judge mode in 86 seconds, every step on testnet: https://youtu.be/nLsOD7AY-Z4 (or run it yourself at https://titian-six.vercel.app/judge)
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract (v1.4, live since 2026-12-20 20:00 UTC): [`CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4`](https://stellar.expert/explorer/testnet/contract/CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4).
+- Escrow contract (v1.4, live since 2026-12-20 19:35 UTC): [`CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4`](https://stellar.expert/explorer/testnet/contract/CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4).
   Everything before that ran on v1.3.1, [`CDETTMV5…`](https://stellar.expert/explorer/testnet/contract/CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY),
   whose history stays on-chain and on [/stats](https://titian-six.vercel.app/stats).
 - Anchor home domain for wallets: `titian-six.vercel.app`
