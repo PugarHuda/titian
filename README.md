@@ -13,11 +13,13 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - Demo video (3:07): https://youtu.be/0Maf6E6wIkU
 - Judge mode in 86 seconds, every step on testnet: https://youtu.be/nLsOD7AY-Z4 (or run it yourself at https://titian-six.vercel.app/judge)
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY`](https://stellar.expert/explorer/testnet/contract/CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY)
+- Escrow contract (v1.4, live since 2026-12-20 20:00 UTC): [`CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4`](https://stellar.expert/explorer/testnet/contract/CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4).
+  Everything before that ran on v1.3.1, [`CDETTMV5…`](https://stellar.expert/explorer/testnet/contract/CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY),
+  whose history stays on-chain and on [/stats](https://titian-six.vercel.app/stats).
 - Anchor home domain for wallets: `titian-six.vercel.app`
-- Verified build: the deployed WASM (sha256 `8ae02eba…cd887337`) is the one GitHub Actions built from tag
-  [`v1.3.1`](https://github.com/PugarHuda/titian/releases/tag/v1.3.1), with a signed build-provenance attestation
-  (`gh attestation verify titian-ramp_v1.3.0.wasm -R PugarHuda/titian`). The release run also submits the build to
+- Verified build: the deployed WASM (sha256 `75a4b863…fd857d8d0`) is the one GitHub Actions built from tag
+  [`v1.4.0`](https://github.com/PugarHuda/titian/releases/tag/v1.4.0), with a signed build-provenance attestation
+  (`gh attestation verify titian-ramp_v1.4.0.wasm -R PugarHuda/titian`). The release run also submits the build to
   stellar.expert's source validation; that badge only appears for builds from stellar.expert's own workflow, which
   still pins Stellar CLI 28 (soroban-sdk 30 needs 30), so the GitHub attestation is the check that holds today.
 
@@ -668,14 +670,18 @@ and the contract was redeployed:
 - **Same, for liquidity griefing: a refundable buyer deposit.** `set_buyer_deposit` lets a seller ask for up to 10% of
   each order, locked while it is open, returned when it ends any other way, and paid to the seller if the buyer lets
   it expire or loses it to the panel. Test: `a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry`.
-- **Both are live on a second contract, not the app's.** The app's contract has no upgrade function, by design, and
-  every live record (the PayPal order, the demo video, receipts) points at it, so v1.4 runs beside it:
-  [`CCKT5L4Q…`](https://stellar.expert/explorer/testnet/contract/CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V).
-  `scripts/v14-testnet.sh` deployed it from `main` and played both features there, and
+- **Both are live in the app's contract.** The contract has no upgrade function, by design, so v1.4 is a new
+  deployment: first as a test instance,
+  [`CCKT5L4Q…`](https://stellar.expert/explorer/testnet/contract/CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V),
+  then, on 2026-12-20, as the app's contract (`CAZOT6X7…`, tag `v1.4.0`). Jurors on /disputes now seal a vote (only
+  its hash goes on-chain; the salt stays in their browser, `voteCommitment` in `web/src/lib/ramp.ts` hashes exactly as
+  the contract does, `web/test/vote.test.ts`) and reveal it once the panel has sealed. PayPal, a rail where payments
+  can be clawed back, is limited to half of a buyer's limit (`set_rail_risk`).
+  `scripts/v14-testnet.sh` played both features on the test instance, and
   [`docs/v14-testnet.md`](docs/v14-testnet.md) links each of the 16 transactions. In that run a buyer who let an order
   expire lost the 0.50 USDC deposit to the seller. An early reveal was refused (error 43), and so was a juror who
   revealed a different vote than it committed (error 45). Two revealed votes then ruled for the buyer, and a second
-  dispute ended by mediation (below) with no vote. The app's contract is tag `v1.3.1`.
+  dispute ended by mediation (below) with no vote.
 - **Also in v1.4, after Bisq, Peach and zkp2p:**
   - *Mediation before the panel* (`propose_split` / `accept_split`): either owner of a disputed order offers a split,
     the other accepts, and it settles with no vote, fee, slash or strike. Only the recipient and the seller can agree
@@ -718,11 +724,9 @@ Notes for the next team building on Soroban:
 
 ### Left out on purpose, and why
 
-- **Moving the app to v1.4 before judging.** v1.4 runs on testnet as a second contract (see the security review), but
-  every proof, offer, juror and escrow on the live site lives in v1.3.1's storage, and the WASM judges can verify
-  against tag `v1.3.1` is that one. Switching the day of the deadline would empty the order book judges see and
-  break the build-provenance link. It moves after judging, with the web app committing and revealing for jurors and
-  showing the deposit on offers that ask for one.
+- **Buyer deposits on the demo offers.** v1.4 supports them, but every order on the site is reserved by the anchor
+  for the buyer (it screens buyers and pays their fees), and a deposit has to come from the buyer's own signature. The
+  demo offers therefore ask none; a deposit-taking offer needs the buyer to sign the reserve, which is the next step.
 - **Trustless Work multi-release (milestones).** The contract records one set of terms per escrow and `prove_escrow`
   marks it paid once, so a milestone escrow would need terms per milestone in the contract: a v1.5 change, with the
   same timing problem. A buyer who wants tranches today opens one single-release escrow per tranche: each is paid,
@@ -769,8 +773,7 @@ Notes for the next team building on Soroban:
 
 ## Repository
 
-`contracts/ramp` on `main` is v1.4. The web app talks to the deployed v1.3.1 (tag `v1.3.1`), which still has the
-open `vote` that v1.4 replaced with `commit_vote` / `reveal_vote`; its bindings are generated from that tag.
+`contracts/ramp` on `main` is v1.4.0, the contract the app talks to; clients are built from its on-chain spec.
 
 ```
 contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 52 tests
