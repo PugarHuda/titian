@@ -1,6 +1,7 @@
 # Titian
 
 [![ci](https://github.com/PugarHuda/titian/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/titian/actions/workflows/ci.yml)
+[![live: SDF anchor tests + wallet journeys](https://github.com/PugarHuda/titian/actions/workflows/live.yml/badge.svg)](https://github.com/PugarHuda/titian/actions/workflows/live.yml)
 
 **Get USDC with the bank app you already use.** Titian is a peer-to-peer USDC anchor on Stellar. Sellers lock USDC in
 a Soroban escrow. A buyer pays a seller with an ordinary bank transfer, proves the transfer with a zkTLS attestation,
@@ -23,7 +24,8 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - **Sell or withdraw:** your USDC becomes a cash-out offer in your own name; a local buyer pays your bank and takes it.
   Through SEP-24 withdraw too, with no custody by the anchor.
 - **When a proof is impossible:** a staked, randomly drawn 2-of-3 jury with appeals, bonds and slashing decides.
-- **Any Stellar wallet** sees an ordinary anchor: SDF's anchor test suite passes on SEP-1, 10, 12, 24, 31 and 38.
+- **Any Stellar wallet** sees an ordinary anchor: SDF's anchor test suite runs against the live site every 6 hours
+  on SEP-1, 10, 12, 24, 31 and 38: 94 pass, 0 fail.
 - **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on the live contract.
 
 ```mermaid
@@ -258,13 +260,16 @@ The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep31,sep38}`) imple
 SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
 short per-account list in Redis, and the status of each comes from the contract.
 
-The SDF anchor test suite passes all 49 tests for SEP-1, 10, 12, 24, 31 and 38, deposit and withdraw:
+The SDF anchor test suite, on SEP-1, 10, 12, 24, 31 and 38 with deposit and withdraw: 94 of 100 tests pass and none
+fail. The other 6 are skipped by the suite because they need a transaction id supplied by hand. The
+[`live` workflow](.github/workflows/live.yml) runs it against the deployment every 6 hours with a fresh key, next to
+three wallet journeys (a SEP-24 deposit, a SEP-31 payout and a classic SEP-24 withdrawal) played end to end on testnet:
 
 ```
 npx @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c docs/anchor-tests.json
 ```
 
-(Put any funded testnet secret in `sendingAnchorClientSecret` first. SEP-10's challenge check compares the
+(Put any funded testnet secret in `31.sendingAnchorClientSecret` first. SEP-10's challenge check compares the
 challenge's start time with the tester's clock, so a clock running a second slow fails that one test.)
 Getting there took these fixes:
 - SEP-10 accepts non-master signers up to the account's medium threshold.
@@ -397,7 +402,11 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   rather than sending USDC to the anchor, so the anchor never takes custody. A wallet that can sign in the page
   (Freighter, xBull, Lobstr…) does it there; any other gets a SEP-7 `web+stellar:tx` link with the simulated
   transaction, which it signs and submits as is (tested: tx `e2e919dd…`). The link is too big for a QR code. A wallet
-  that only knows the classic "send to withdraw_anchor_account" flow cannot finish it yet.
+  that only knows the classic flow picks "My wallet only sends USDC to the anchor": `/transaction` then gives
+  `withdraw_anchor_account` and a hash memo, and the payment goes through the SEP-31 payout path (listed as a
+  one-buyer cash-out offer, refunded to the wallet after two days unpaid). That option is the one place the anchor
+  holds USDC, for the seconds between the payment and the listing, and the page says so. End to end:
+  `node web/scripts/sep24-classic-withdraw.ts https://titian-six.vercel.app`.
 - **Open risks.** Anyone can reserve liquidity and never pay. That is bounded by the 1-hour expiry, one open order per
   (caller, recipient), SEP-10 sign-in on the web, and buyer limits that start at 100 USDC. A production version would
   add a small buyer deposit. Seller KYC and AML are out of scope for this prototype.

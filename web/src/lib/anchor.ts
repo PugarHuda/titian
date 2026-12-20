@@ -124,8 +124,34 @@ export async function sep24Transaction(id: string, origin: string, to = "") {
 
 /** A withdrawal is a cash-out offer the account made from the interactive page, found by the id
  * sealed in its payee box. Its status follows the offer: waiting for buyers, then sold out. */
+async function classicWithdrawal(base: { id: string; kind: string; from: string; started_at: string; more_info_url: string }, id31: string, origin: string) {
+  const { readTransactionId, sep31Transaction } = await import("./sep31");
+  const p = readTransactionId(id31);
+  if (!p) return { ...base, status: "error" };
+  const s = await sep31Transaction(id31, p, origin);
+  const status = ({ pending_sender: "pending_user_transfer_start", pending_receiver: "pending_external" } as Record<string, string>)[s.status] ?? s.status;
+  return {
+    ...base,
+    status,
+    amount_in: s.amount_in,
+    amount_in_asset: s.amount_in_asset,
+    ...("amount_out" in s ? { amount_out: s.amount_out, amount_out_asset: s.amount_out_asset } : {}),
+    amount_fee: "0",
+    withdraw_anchor_account: s.stellar_account_id,
+    withdraw_memo: s.stellar_memo,
+    withdraw_memo_type: "hash",
+    ...("more_info_url" in s ? { more_info_url: s.more_info_url } : {}),
+    ...("refunds" in s && s.refunds ? { refunds: { ...s.refunds, payments: s.refunds.payments.map((x) => ({ ...x, id: base.id })) } } : {}),
+    message: status === "pending_user_transfer_start" ? `Send ${s.amount_in} USDC to ${s.stellar_account_id} with this transaction's memo.` : s.message,
+  };
+}
+
 async function sep24Withdrawal(id: string, origin: string, account: string) {
   const base = { id, kind: "withdrawal", from: account, started_at: startedAt(id), more_info_url: `${origin}/sell` };
+  // a classic-wallet withdrawal: the USDC comes to the anchor with a memo, then is listed
+  const { kv } = await import("./http");
+  const classic = (await kv([["GET", `titian:w24c:${id}`]]))?.[0];
+  if (typeof classic === "string") return classicWithdrawal(base, classic, origin);
   const c = await readClient();
   const n = Number((await c.offer_count()).result);
   // ponytail: reads every offer, newest first; index offers by seller once there are thousands

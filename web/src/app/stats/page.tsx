@@ -33,8 +33,9 @@ export default async function Stats() {
         If it is down, proofs wait and orders expire back to the seller; no USDC moves without a valid signature.
       </p>
       <p className="note">
-        Wallet compatibility: SDF&apos;s anchor test suite (<code>@stellar/anchor-tests</code>) passes on SEP-1, 10, 12, 24 (deposit
-        and withdraw), 31 and 38. Re-run it with <code>docs/anchor-tests.json</code> from the repository.
+        Wallet compatibility: SDF&apos;s anchor test suite (<code>@stellar/anchor-tests</code>) runs against this site every 6 hours
+        on SEP-1, 10, 12, 24 (deposit and withdraw), 31 and 38: 94 of 100 pass, none fail, 6 need a hand-picked transaction.{" "}
+        <a href="https://github.com/PugarHuda/titian/actions/workflows/live.yml">Latest runs</a>.
       </p>
       <p className="note">
         Since this contract was deployed: {s.allTime.settled} of {s.allTime.orders} orders settled, {f(s.allTime.volume)} USDC released,

@@ -110,6 +110,15 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
   // SEP-7: the wallet that opened /withdraw signs the offer itself, from a web+stellar:tx link or QR
   const [sep7Mode, setSep7Mode] = useState(false);
   const [sep7, setSep7] = useState<string | null>(null);
+  // classic SEP-24: the wallet sends USDC to the anchor with a memo, the anchor lists it
+  const [classic, setClassic] = useState<{ account: string; memo: string; amount: string } | null>(null);
+  const [classicOpen, setClassicOpen] = useState(false);
+  const classicStart = async () => {
+    setMsg(null);
+    const r = await fetch("/api/withdraw-classic", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ withdraw: w24?.token, currency, payee, amount }) }).then((x) => x.json());
+    if (r.error) setMsg({ ok: false, text: r.error });
+    else setClassic(r);
+  };
   useEffect(() => {
     if (!w24) return;
     const saved = sessionStorage.getItem(`titian:test:${w24.account}`);
@@ -255,6 +264,34 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
           <button type="button" className="btn ghost wide mt" onClick={() => { setSep7Mode(true); setAddr(w24.account); refresh(w24.account); }}>
             My wallet cannot sign here: give me a SEP-7 link
           </button>
+        )}
+        {w24 && !classicOpen && (
+          <button type="button" className="btn ghost wide mt" onClick={() => setClassicOpen(true)}>
+            My wallet only sends USDC to the anchor
+          </button>
+        )}
+        {w24 && classicOpen && !classic && (
+          <div className="mt">
+            <p className="hint">
+              Your wallet sends the USDC to Titian&apos;s anchor account, which lists it as a cash-out offer to your account. The
+              anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.
+            </p>
+            <label htmlFor="ccur">Currency</label>
+            <select id="ccur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+            <label htmlFor="cpayee">Your account that buyers pay</label>
+            <input id="cpayee" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder="IBAN, Pix key, CLABE…" />
+            <label htmlFor="camt">USDC</label>
+            <input id="camt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <button type="button" className="btn light wide mt" disabled={!payee.trim() || !Number(amount)} onClick={classicStart}>Get payment instructions</button>
+          </div>
+        )}
+        {classic && (
+          <p className="okmsg mt" role="status">
+            Go back to your wallet and confirm: it sends {classic.amount} USDC to {classic.account.slice(0, 4)}…{classic.account.slice(-4)} with
+            the memo it reads from this withdrawal. Your wallet&apos;s status follows the payment and then the payout.
+          </p>
         )}
         {msg && <p className="err" role="alert">{msg.text}</p>}
       </div>
