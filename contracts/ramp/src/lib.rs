@@ -786,16 +786,20 @@ fn execute(env: &Env, intent_id: u64, i: &Intent, to_buyer: bool) {
         }
     }
     reward_coherence(env, &won, &lost);
-    let mut pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
     if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
         if let Some(by) = r.appellant {
-            if r.to_buyer != to_buyer { t.transfer(&me, &by, &r.appeal_bond) } else { pool += r.appeal_bond }
+            if r.to_buyer != to_buyer {
+                refund_bond(env, &by, r.appeal_bond);
+            } else {
+                let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
+                env.storage().instance().set(&Key::Insurance, &(pool + r.appeal_bond));
+            }
         }
         // settled here: close() must not refund the bond a second time
         env.storage().persistent().remove(&Key::Ruling(intent_id));
     }
+    let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
     if !to_buyer {
-        env.storage().instance().set(&Key::Insurance, &pool);
         return unwind(env, intent_id, i, true);
     }
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
@@ -824,6 +828,16 @@ fn execute(env: &Env, intent_id: u64, i: &Intent, to_buyer: bool) {
     if topup > 0 {
         t.transfer(&me, &i.recipient, &topup);
         InsurancePaid { to: i.recipient.clone(), amount: topup }.publish(env);
+    }
+}
+
+/// Returns an appeal bond. An appellant who cannot receive it (no USDC trustline) must not be
+/// able to block the order from settling, so a failed refund goes to the insurance pool.
+fn refund_bond(env: &Env, to: &Address, bond: i128) {
+    let t = token::Client::new(env, &cfg(env).usdc);
+    if !matches!(t.try_transfer(&env.current_contract_address(), to, &bond), Ok(Ok(()))) {
+        let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
+        env.storage().instance().set(&Key::Insurance, &(pool + bond));
     }
 }
 
@@ -941,7 +955,7 @@ fn close(env: &Env, intent_id: u64, i: &Intent) {
     // a case that ends another way (a late proof) returns an appeal bond to whoever posted it
     if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
         if let Some(by) = r.appellant {
-            token::Client::new(env, &cfg(env).usdc).transfer(&env.current_contract_address(), &by, &r.appeal_bond);
+            refund_bond(env, &by, r.appeal_bond);
         }
         env.storage().persistent().remove(&Key::Ruling(intent_id));
     }

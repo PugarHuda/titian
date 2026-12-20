@@ -42,6 +42,7 @@ export default async function Stats() {
             <tr><td>Seller bonds</td><td>{f(r.bonds, 7)}</td></tr>
             <tr><td>Juror stakes</td><td>{f(r.stakes, 7)}</td></tr>
             <tr><td>Insurance pool (20% of fees)</td><td>{f(r.insurance, 7)}</td></tr>
+            <tr><td>Appeal bonds held</td><td>{f(r.appeals, 7)}</td></tr>
             <tr className="total"><td>Owed</td><td>{f(r.owed, 7)}</td></tr>
             <tr className="total"><td>Held by the contract</td><td>{f(r.held, 7)}</td></tr>
           </tbody>

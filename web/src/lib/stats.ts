@@ -4,6 +4,7 @@ import { Asset, contract } from "@stellar/stellar-sdk";
 import { CONTRACT_ID, PASSPHRASE, RPC_URL, USDC_ISSUER } from "./config";
 import { contractEvents } from "./events";
 import { readClient } from "./ramp";
+import { openIntents } from "./relay";
 
 const n = (x: unknown) => Number(x) / 1e7;
 const median = (xs: number[]) => {
@@ -33,8 +34,11 @@ export async function stats() {
   const sum = (f: (o: (typeof offers)[number]) => unknown) => offers.reduce((a, o) => a + n(f(o)), 0);
   // the insurance pool (20% of every fee) stays in the contract too
   const insurance = n((await c.insurance()).result);
-  const escrow = { available: sum((o) => o.available), locked: sum((o) => o.locked), bonds: sum((o) => o.bond), stakes: stakes.reduce((a, b) => a + b, 0), insurance };
-  const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes + escrow.insurance;
+  // appeal bonds are held until the appeal round ends
+  const disputed = await openIntents((i) => i.disputed);
+  const rulings = await Promise.all(disputed.map((i) => c.ruling({ intent_id: BigInt(i.intentId) }).then((r) => n(r.result?.appeal_bond ?? 0))));
+  const escrow = { available: sum((o) => o.available), locked: sum((o) => o.locked), bonds: sum((o) => o.bond), stakes: stakes.reduce((a, b) => a + b, 0), insurance, appeals: rulings.reduce((a, b) => a + b, 0) };
+  const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes + escrow.insurance + escrow.appeals;
 
   const t = (await c.totals()).result;
   return {
