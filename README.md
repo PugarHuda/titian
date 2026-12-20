@@ -13,6 +13,10 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - Live app: https://titian-six.vercel.app (Stellar testnet)
 - Escrow contract: [`CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY`](https://stellar.expert/explorer/testnet/contract/CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY)
 - Anchor home domain for wallets: `titian-six.vercel.app`
+- Verified build: the deployed WASM (sha256 `8ae02eba…cd887337`) is the one GitHub Actions built from tag
+  [`v1.3.1`](https://github.com/PugarHuda/titian/releases/tag/v1.3.1), with a signed build-provenance attestation
+  (`gh attestation verify titian-ramp_v1.3.0.wasm -R PugarHuda/titian`), registered with stellar.expert's source
+  validation.
 
 ![Buy page](docs/buy.png)
 
@@ -22,7 +26,9 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 2. Open **Try to cheat the contract first** and press each attack: the contract names the check that failed.
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
-5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
+5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury and its appeals.
+   `/verify` re-checks any Reclaim claim in your browser (hash, signature, and the rail the contract has on record):
+   press **Try the real PayPal proof**.
 6. `cargo test` in `contracts/ramp` (46 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
    against Reclaim's public attestor, and one of those is a PayPal payment.
 7. **A real rail, end to end:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #0 was paid with a real
@@ -431,10 +437,22 @@ Notes for the next team building on Soroban:
 - **Testnet per-transaction limits** (200 reads, 200 writes, 400 footprint entries) are what bound the juror pool
   and the open-intent scan, not gas.
 
+## Roadmap
+
+- **SEP-7 payment links** so a seller's wallet can sign `create_offer` from a QR code.
+- **Reputation as a soulbound token**, so a seller's record (`seller_stats`) can be shown outside Titian.
+- **Passkey wallets and SEP-45** web auth for buyers who have no wallet.
+- **zk-email (DKIM) proofs** of bank notification emails, for banks that no attestor can log in to.
+- **A second, self-hosted attestor**, so rails can require 2-of-2 instead of trusting Reclaim alone.
+- **SEP-38 sell side** (USDC → fiat quotes), which the remittance cash-out offers already make possible.
+- **Post-settlement hooks**, as in zkp2p v2: a buyer names a contract to call with the USDC (swap, deposit, pay).
+- **Mainnet checklist:** an external audit; an admin key in a multisig or behind a timelock; a juror pool that the
+  team does not run; real Reflector feeds for every currency; and rate limits on the anchor moved to Redis.
+
 ## Repository
 
 ```
-contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 33 tests
+contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 46 tests
   src/lib.rs           offers, intents, fulfill, panel disputes, bonds, remittances, limits, fee, Reflector band, SEP-24 status
   src/proof.rs         claim digest, JSON field reader, decimal parser (pure, no_std)
   src/test.rs          signed-claim tests incl. a real Reclaim production proof, and the escrow invariant fuzz test
