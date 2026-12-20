@@ -22,7 +22,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 ## Three minutes, for judges
 
-1. https://titian-six.vercel.app → **Test wallet** → **Reserve 10 USDC**.
+1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
 2. Open **Try to cheat the contract first** and press each attack: the contract names the check that failed.
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.

@@ -360,3 +360,12 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 .checks.bad { border: 1px solid #ff8a5c; border-radius: 8px; padding: 8px 12px; }
 .receipt-hash { display: block; margin: 6px 0; font-size: 0.75rem; } .receipt-hash input { font-size: 0.75rem; }
 .badge.gold { border-color: #e8c468; color: #e8c468; }
+
+/* landing: the app lives on /buy; this card only points there */
+.launch { align-self: center; max-width: 440px; justify-self: center; }
+.launch ol { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 16px; counter-reset: step; }
+.launch li { display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; counter-increment: step; }
+.launch li::before { content: counter(step); grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--ember); color: #fff; font-weight: 600; }
+.launch li strong { font: 400 1.2rem var(--display); }
+.launch li span { color: inherit; opacity: 0.8; font-size: 0.92rem; }
+.launch .btn { width: 100%; justify-content: center; }

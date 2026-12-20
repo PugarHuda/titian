@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { BuyFlow } from "@/components/BuyFlow";
 
 export default function Home() {
   return (
@@ -18,14 +17,23 @@ export default function Home() {
               Sellers lock USDC in a Soroban escrow. You pay one of them from the bank app you already use, prove the
               transfer, and the contract releases your USDC. No exchange account and no anchor needed in your country.
             </p>
-            <Link href="#how" className="btn" data-i18n="">See how it settles</Link>
+            <Link href="/buy" className="btn" data-i18n="">Open the app</Link>{" "}
+            <Link href="#how" className="btn ghost" data-i18n="">See how it settles</Link>
             <div className="hero-proof">
               <div><strong>On-chain</strong>proof check: attestor signature and every field</div>
               <div><strong>SEP-24</strong>works inside any Stellar wallet that does deposits</div>
               <div><strong>Reflector</strong>prices held within 3% of the oracle rate</div>
             </div>
           </div>
-          <BuyFlow hero />
+          <aside className="panel launch" aria-label="How a purchase goes">
+            <ol>
+              <li><strong data-i18n="">Reserve</strong><span data-i18n="">Pick a seller; their USDC is locked for you for one hour.</span></li>
+              <li><strong data-i18n="">Pay</strong><span data-i18n="">Send the amount from your bank or PayPal to the details shown.</span></li>
+              <li><strong data-i18n="">Prove</strong><span data-i18n="">A zkTLS proof of the transfer goes to the contract, which releases the USDC.</span></li>
+            </ol>
+            <Link href="/buy" className="btn light" data-i18n="">Buy USDC</Link>
+            <p className="note" data-i18n="">Testnet. A test wallet is made for you in one click, with 0 XLM needed.</p>
+          </aside>
         </div>
       </section>
 
@@ -92,7 +100,7 @@ export default function Home() {
                 This is the record your payment app produces, as the escrow sees it. Each highlighted field must match the
                 order before a single unit of USDC moves. The seller&apos;s account is stored only as a hash.
               </p>
-              <Link href="#buy" className="btn">Try a purchase</Link>
+              <Link href="/buy" className="btn">Try a purchase</Link>
             </div>
           </div>
           <div className="slate">
@@ -125,7 +133,7 @@ export default function Home() {
               your name. The next buyer in Brazil pays your family by Pix to get it. Two footbridges, no licensed company in the middle,
               and the escrow holds the money the whole way.
             </p>
-            <Link href="#buy" className="btn">Send to someone&apos;s bank</Link>
+            <Link href="/buy" className="btn">Send to someone&apos;s bank</Link>
           </div>
           <div className="slate">
             <ol className="steps-list">
