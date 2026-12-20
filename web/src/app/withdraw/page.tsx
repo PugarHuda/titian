@@ -1,6 +1,7 @@
 // SEP-24 interactive withdrawal, opened by a wallet: a cash-out offer from the signed-in account.
 import { verifyJwt } from "@/lib/anchor";
 import { SellForm } from "@/components/SellForm";
+import { WithdrawDemo } from "@/components/WithdrawDemo";
 
 export default async function Withdraw({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
@@ -10,9 +11,15 @@ export default async function Withdraw({ searchParams }: { searchParams: Promise
     return (
       <div className="page">
         <div className="page-head">
-          <h1>This withdrawal link has expired</h1>
-          <p className="lede">Start the withdrawal again from your wallet to get a fresh link.</p>
+          <p className="kicker">Withdraw USDC (SEP-24)</p>
+          <h1>{token ? "This withdrawal link has expired" : "Cash out to your bank, from any wallet"}</h1>
+          <p className="lede">
+            {token
+              ? "Start the withdrawal again from your wallet to get a fresh link."
+              : "A Stellar wallet that supports SEP-24 opens this page when you withdraw USDC through titian-six.vercel.app. Your USDC becomes a cash-out offer in the escrow; a local buyer pays your bank, proves it, and takes it. Nobody holds your USDC in between."}
+          </p>
         </div>
+        <WithdrawDemo />
       </div>
     );
   }
@@ -26,7 +33,7 @@ export default async function Withdraw({ searchParams }: { searchParams: Promise
           takes the USDC; until then you can take it back. Your wallet shows the progress.
         </p>
       </div>
-      <SellForm withdraw={{ token, account: claims.sub, amount: typeof sp.amount === "string" ? sp.amount : undefined }} />
+      <SellForm withdraw={{ token, txid: claims.txid, account: claims.sub, amount: typeof sp.amount === "string" ? sp.amount : undefined }} />
     </div>
   );
 }

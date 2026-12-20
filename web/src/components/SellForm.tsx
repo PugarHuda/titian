@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
@@ -14,11 +14,14 @@ const USDC = new Asset("USDC", USDC_ISSUER);
 type Order = { intentId: number; offerId: number; recipient: string; amount: string; fiatDue: string; currency: string; expires: number; disputed: boolean };
 type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number; premiumBps: number | null; paused: boolean; sold: number; expires: number; optimistic: number | null };
 
-const sign = (xdr: string, address: string) => signWith(address, xdr);
+// a test wallet made on /withdraw signs here, in the page, as a real wallet would in its popup
+let testKey: { pub: string; sign: (xdr: string) => string } | null = null;
+const sign = async (xdr: string, address: string) =>
+  testKey?.pub === address ? { signedTxXdr: testKey.sign(xdr), signerAddress: address } : signWith(address, xdr);
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; account: string; amount?: string } } = {}) {
+export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: string; account: string; amount?: string } } = {}) {
   const [addr, setAddr] = useState("");
   const [usdc, setUsdc] = useState<number | null>(null);
   const [mode, setMode] = useState<"sell" | "cashout">(w24 ? "cashout" : "sell");
@@ -36,7 +39,7 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; accoun
   // the topic is a MAC of the account, given only after a SEP-10 sign-in as that account
   async function getTopic() {
     try {
-      const token = await signIn(addr, async (xdr) => (await signWith(addr, xdr)).signedTxXdr);
+      const token = await signIn(addr, async (xdr) => (await sign(xdr, addr)).signedTxXdr);
       const r = await fetch("/api/ntfy", { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
       if (!r.topic) throw new Error(r.error ?? "no topic");
       setTopic(r.topic);
@@ -99,6 +102,24 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; accoun
     if ((await Notification.requestPermission()) !== "granted") return setMsg({ ok: false, text: "Notifications are blocked for this site." });
     setNotify(true);
   }
+
+  // the wallet's view of a withdrawal started by the test wallet on /withdraw
+  const [w24Status, setW24Status] = useState<{ status: string; message?: string } | null>(null);
+  useEffect(() => {
+    if (!w24) return;
+    const saved = sessionStorage.getItem(`titian:test:${w24.account}`);
+    if (!saved) return;
+    const { secret, jwt } = JSON.parse(saved) as { secret: string; jwt: string };
+    const kp = Keypair.fromSecret(secret);
+    testKey = { pub: kp.publicKey(), sign: (xdr) => { const t = TransactionBuilder.fromXDR(xdr, PASSPHRASE); t.sign(kp); return t.toXDR(); } };
+    setAddr(kp.publicKey());
+    refresh(kp.publicKey());
+    const poll = () => fetch(`/sep24/transaction?id=${w24.txid}`, { headers: { authorization: `Bearer ${jwt}` } }).then((r) => r.json()).then((j) => j.transaction && setW24Status(j.transaction)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function connect() {
     try {
@@ -226,6 +247,13 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; accoun
   return (
     <div className="two">
       <section className="panel">
+        {w24Status && (
+          <p className="note" role="status" aria-live="polite">
+            What your wallet sees (SEP-24 <code>/transaction</code>): <b>{w24Status.status}</b>
+            {w24Status.message ? ` · ${w24Status.message}` : ""}
+          </p>
+        )}
+        {!w24 && <p className="note"><a href="/withdraw">Or withdraw the way a wallet does (SEP-24) →</a></p>}
         <div className="mode" role="group" aria-label="What you want to do">
           <button type="button" aria-pressed={mode === "sell"} onClick={() => setMode("sell")}>Sell to buyers</button>
           <button type="button" aria-pressed={mode === "cashout"} onClick={() => setMode("cashout")}>Cash out to my bank</button>
