@@ -16,8 +16,9 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - Anchor home domain for wallets: `titian-six.vercel.app`
 - Verified build: the deployed WASM (sha256 `8ae02eba…cd887337`) is the one GitHub Actions built from tag
   [`v1.3.1`](https://github.com/PugarHuda/titian/releases/tag/v1.3.1), with a signed build-provenance attestation
-  (`gh attestation verify titian-ramp_v1.3.0.wasm -R PugarHuda/titian`), registered with stellar.expert's source
-  validation.
+  (`gh attestation verify titian-ramp_v1.3.0.wasm -R PugarHuda/titian`). The release run also submits the build to
+  stellar.expert's source validation; that badge only appears for builds from stellar.expert's own workflow, which
+  still pins Stellar CLI 28 (soroban-sdk 30 needs 30), so the GitHub attestation is the check that holds today.
 
 **At a glance**
 - **Buy:** pay a seller from your own bank or PayPal; a zkTLS proof of that transfer, checked on-chain, releases the USDC.
@@ -406,6 +407,12 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   with a stake, and the draw is random, but with only five members a determined attacker could join with several
   accounts. Production needs a bigger pool and stake weighting. Their power is bounded by the contract: k of them can only decide
   between the buyer and the seller of a frozen order.
+- **Reserving is free, so liquidity can be griefed.** Anyone can open an account and lock a seller's USDC for an hour.
+  The contract strikes a buyer for each order left to expire (three in a day: 24 hours off) and caps new accounts at
+  the base limit; the anchor adds two orders an hour for an account with no completed purchase, eight per IP, and one
+  open order per account (SEP-6 deposits go through the same checks). The real fix is a small refundable buyer deposit,
+  like Bisq's and Peach's, forfeited to the seller when an order expires unpaid: written and tested in the contract
+  source (see roadmap), not deployed, because redeploying would change the contract id every live record points at.
 - **SEP-24 withdraw asks the wallet to sign an offer, not to send a payment.** The user signs their own cash-out offer
   rather than sending USDC to the anchor, so the anchor never takes custody. A wallet that can sign in the page
   (Freighter, xBull, Lobstr…) does it there; any other gets a SEP-7 `web+stellar:tx` link with the simulated

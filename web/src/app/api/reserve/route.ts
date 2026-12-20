@@ -29,8 +29,17 @@ export async function POST(req: Request) {
 
   const amount = toStroops(b.amount);
   if (!amount || amount < 10_000_000n) return fail("the smallest order is 1 USDC");
-  const limit = BigInt((await (await readClient()).buyer_limit({ recipient })).result);
+  const c = await readClient();
+  const limit = BigInt((await c.buyer_limit({ recipient })).result);
   if (amount > limit) return fail(`this account can buy up to ${Number(limit) / 1e7} USDC right now: each completed purchase raises the limit`);
+  // Reserving is free, so fresh accounts could lock sellers' USDC for an hour at a time. An
+  // account with no completed purchase yet (limit still the base) gets fewer tries; the contract
+  // adds strikes for orders left to expire (three in a day: a day off).
+  // ponytail: a refundable buyer deposit closes this for good; it needs a contract change (README roadmap)
+  const fresh = limit <= BigInt((await c.config()).result.base_limit);
+  if (fresh && ((await limited(`new-acct:${recipient}`, 2, 3600)) || (await limited(`new-ip:${ipOf(req)}`, 8, 3600)))) {
+    return fail("new accounts can open two orders an hour: finish or cancel the one you have, or wait a little", 429);
+  }
   // a remittance never lands in the wallet, so it needs no trustline
   const tl = onward ? true : await hasUsdcTrustline(recipient);
   if (tl === "no-account") return fail("that Stellar account does not exist yet: use \"Test wallet\" or fund it first");
