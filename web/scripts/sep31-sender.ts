@@ -67,4 +67,6 @@ if (res.error) throw new Error(res.error);
 console.log(`buyer reserved order ${res.intentId}: pay ${res.fiatDue} ${res.currency} to ${res.payee}`);
 const pr = await (await fetch(`${base}/api/prove-demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ intentId: res.intentId }) })).json();
 console.log("proof settled:", pr.ok, pr.hash ?? pr.error);
-console.log("track:", s.more_info_url, "| sender sees:", (await status()).status);
+const seen = (await status()).status;
+console.log("track:", s.more_info_url, "| sender sees:", seen);
+if (seen !== "completed") process.exitCode = 1;

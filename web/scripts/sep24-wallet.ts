@@ -38,6 +38,8 @@ console.log(`reserved intent ${res.intentId}: pay ${res.fiatDue} ${res.currency}
 console.log("status:", (await status()).status);
 const pr = await (await fetch(`${base}/api/prove-demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ intentId: res.intentId }) })).json();
 console.log("proof settled:", pr.ok, pr.hash ?? pr.error);
-console.log("status:", JSON.stringify(await status()));
+const final = await status();
+console.log("status:", JSON.stringify(final));
+if (final.status !== "completed") process.exitCode = 1;
 const bal = (await horizon.loadAccount(kp.publicKey())).balances.find((b) => "asset_code" in b && b.asset_code === "USDC");
 console.log("wallet USDC:", bal?.balance);

@@ -1,0 +1,38 @@
+# Daily checks against the live deployment: SDF's anchor test suite, and two wallet
+# journeys end to end on testnet. No secrets: every run makes fresh accounts.
+name: live
+on:
+  schedule: [{ cron: "17 */6 * * *" }]
+  workflow_dispatch:
+jobs:
+  anchor-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: fresh SEP-31 sending key, funded by Friendbot
+        run: |
+          npm i --no-save @stellar/stellar-sdk >/dev/null
+          node -e '
+            const { Keypair } = require("@stellar/stellar-sdk");
+            const kp = Keypair.random();
+            fetch("https://friendbot.stellar.org?addr=" + kp.publicKey()).then((r) => {
+              if (!r.ok) process.exit(1);
+              const c = JSON.parse(require("fs").readFileSync("docs/anchor-tests.json", "utf8"));
+              c.sendingAnchorClientSecret = kp.secret();
+              require("fs").writeFileSync("cfg.json", JSON.stringify(c));
+            });'
+      - run: npx -y @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c cfg.json
+  wallet-journeys:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - name: SEP-24 deposit, from a wallet's side
+        run: node scripts/sep24-wallet.ts https://titian-six.vercel.app
+      - name: SEP-31 payout, from a sending anchor's side
+        run: node scripts/sep31-sender.ts https://titian-six.vercel.app
