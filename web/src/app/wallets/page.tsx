@@ -9,8 +9,8 @@ export default async function Wallets() {
         <p className="kicker">No Titian-specific code needed</p>
         <h1>Deposit from inside your Stellar wallet</h1>
         <p className="lede">
-          Titian speaks the protocols licensed anchors use: SEP-1, SEP-10, SEP-24 and SEP-38. A wallet that supports
-          anchor deposits can use it as is.
+          Titian speaks the protocols licensed anchors use: SEP-1, 6, 10, 12, 24, 31 and 38. A wallet that supports
+          anchor deposits and withdrawals can use it as is, through the interactive flow (SEP-24) or the API one (SEP-6).
         </p>
       </div>
       <div className="two">

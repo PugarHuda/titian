@@ -34,7 +34,7 @@ export default async function Stats() {
       </p>
       <p className="note">
         Wallet compatibility: SDF&apos;s anchor test suite (<code>@stellar/anchor-tests</code>) runs against this site every 6 hours
-        on SEP-1, 10, 12, 24 (deposit and withdraw), 31 and 38: 94 of 100 pass, none fail, 6 need a hand-picked transaction.{" "}
+        on SEP-1, 6, 10, 12, 24 (deposit and withdraw), 31 and 38: 128 of 138 pass, none fail, 10 need a hand-picked transaction.{" "}
         <a href="https://github.com/PugarHuda/titian/actions/workflows/live.yml">Latest runs</a>.
       </p>
       <p className="note">

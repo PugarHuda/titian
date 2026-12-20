@@ -25,7 +25,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
   Through SEP-24 withdraw too, with no custody by the anchor.
 - **When a proof is impossible:** a staked, randomly drawn 2-of-3 jury with appeals, bonds and slashing decides.
 - **Any Stellar wallet** sees an ordinary anchor: SDF's anchor test suite runs against the live site every 6 hours
-  on SEP-1, 10, 12, 24, 31 and 38: 94 pass, 0 fail.
+  on SEP-1, 6, 10, 12, 24, 31 and 38: 128 pass, 0 fail.
 - **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on the live contract.
 
 ```mermaid
@@ -254,19 +254,27 @@ this way and holds 0 XLM.
 
 ![Receipts page](docs/receipts.png)
 
-### A stateless anchor (SEP-1, 10, 12, 24, 31, 38)
+### A stateless anchor (SEP-1, 6, 10, 12, 24, 31, 38)
 
-The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep31,sep38}`) implements SEP-1, SEP-10, SEP-12, SEP-24,
-SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
+The anchor server (`web/src/app/{.well-known,auth,kyc,sep6,sep24,sep31,sep38}`) implements SEP-1, SEP-6, SEP-10,
+SEP-12, SEP-24, SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
 short per-account list in Redis, and the status of each comes from the contract.
 
-The SDF anchor test suite, on SEP-1, 10, 12, 24, 31 and 38 with deposit and withdraw: 94 of 100 tests pass and none
-fail. The other 6 are skipped by the suite because they need a transaction id supplied by hand. The
+**SEP-6, for wallets and exchanges that call an API instead of opening a page.** `GET /sep6/deposit` reserves the
+cheapest seller that can fill the order (the same checks and relay as the page) and returns that seller's account
+and the exact amount in `instructions`; the buyer proves the transfer at the link in `how`. If nothing can be
+reserved yet (no seller, no USDC trustline, an order already open), the transaction still exists, as
+`incomplete`, and the link finishes it. `GET /sep6/withdraw` is the classic path: USDC to the anchor with a hash memo,
+listed as a one-buyer cash-out offer to `dest`. Funding methods map to payout currencies (SEPA → EUR, PIX → BRL, …).
+Status and history are the SEP-24 records. End to end: `node web/scripts/sep6-wallet.ts https://titian-six.vercel.app`.
+
+The SDF anchor test suite, on SEP-1, 6, 10, 12, 24, 31 and 38 with deposit and withdraw: 128 of 138 tests pass and
+none fail. The other 10 are skipped by the suite because they need a transaction id supplied by hand. The
 [`live` workflow](.github/workflows/live.yml) runs it against the deployment every 6 hours with a fresh key, next to
-three wallet journeys (a SEP-24 deposit, a SEP-31 payout and a classic SEP-24 withdrawal) played end to end on testnet:
+four wallet journeys (a SEP-24 deposit, a SEP-31 payout, a classic SEP-24 withdrawal and a SEP-6 deposit and withdrawal) played end to end on testnet:
 
 ```
-npx @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 10 12 24 31 38 -c docs/anchor-tests.json
+npx @stellar/anchor-tests --home-domain titian-six.vercel.app --seps 1 6 10 12 24 31 38 -c docs/anchor-tests.json
 ```
 
 (Put any funded testnet secret in `31.sendingAnchorClientSecret` first. SEP-10's challenge check compares the
