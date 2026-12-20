@@ -1,6 +1,6 @@
 // Trustless Work (escrow-as-a-service) over its REST API: every call returns an unsigned XDR,
 // which the role's key signs (a server key, or the seller's wallet) and the API submits.
-import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Address, Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { PASSPHRASE, USDC_ISSUER } from "./config.ts";
 
 export const TW_API = "https://dev.api.trustlesswork.com";
@@ -28,8 +28,19 @@ export async function submit(signedXdr: string) {
   return { ...sent, hash, contractId: (sent.contractId ?? sent.escrow?.contractId) as string | undefined };
 }
 
+/** What the signer is about to sign was built by Trustless Work's API: it must be one contract call
+ *  from the signer's own account, to the escrow named in the request (deploys name none yet). */
+export function checkTwTx(tx: Transaction, signer: string, contractId?: string) {
+  if (tx.source !== signer || tx.operations.length !== 1 || tx.operations[0].type !== "invokeHostFunction") throw new Error("Trustless Work returned an unexpected transaction");
+  const f = (tx.operations[0] as unknown as { func: { switch: () => { name: string }; invokeContract: () => { contractAddress: () => Parameters<typeof Address.fromScAddress>[0] } } }).func;
+  if (contractId && (f.switch().name !== "hostFunctionTypeInvokeContract" || Address.fromScAddress(f.invokeContract().contractAddress()).toString() !== contractId)) {
+    throw new Error("Trustless Work returned a call to another contract");
+  }
+}
+
 async function run(path: string, body: unknown, kp: Keypair) {
-  const tx = TransactionBuilder.fromXDR(await build(path, body), PASSPHRASE);
+  const tx = TransactionBuilder.fromXDR(await build(path, body), PASSPHRASE) as Transaction;
+  checkTwTx(tx, kp.publicKey(), (body as { contractId?: string }).contractId);
   tx.sign(kp);
   return submit(tx.toXDR());
 }

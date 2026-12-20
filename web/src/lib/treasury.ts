@@ -167,6 +167,21 @@ async function refund(p: Pending, memo: string, amount: string, why: string) {
   return { refunded: amount, refund: sent.hash, as: canTake ? "payment" : "claimable balance", reason: why, refill };
 }
 
+/** Gaian builds the payout transaction; the anchor signs it only if it is nothing but USDC payments
+ *  from its own account, adding up to no more than the user paid in. */
+export function checkGaianTx(tx: Transaction, anchor: string, max: number) {
+  let total = 0;
+  if (tx.source !== anchor) throw new Error("Gaian's transaction is not from the anchor's account");
+  for (const op of tx.operations) {
+    const pay = op as { type: string; source?: string; asset?: Asset; amount?: string };
+    if (pay.type !== "payment" || (pay.source && pay.source !== anchor) || pay.asset?.getCode() !== "USDC" || pay.asset.getIssuer() !== USDC_ISSUER) {
+      throw new Error("Gaian's transaction does more than pay USDC");
+    }
+    total += Number(pay.amount);
+  }
+  if (!(total > 0) || total > max + 1e-7) throw new Error(`Gaian asks ${total} USDC, more than the ${max} USDC paid in`);
+}
+
 async function payOut(p: Pending, memo: string, hash: string) {
   const received = await paidIn(p, hash);
   const deposit = await credited(hash);
@@ -181,7 +196,8 @@ async function payOut(p: Pending, memo: string, hash: string) {
   let o: Awaited<ReturnType<typeof orderQr>>, sent: { hash: string };
   try {
     o = await orderQr(kp.publicKey(), p.qr, p.amount, p.country);
-    const tx = TransactionBuilder.fromXDR(o.xdr, PASSPHRASE);
+    const tx = TransactionBuilder.fromXDR(o.xdr, PASSPHRASE) as Transaction;
+    checkGaianTx(tx, kp.publicKey(), Number(received.amount));
     tx.sign(kp);
     sent = await submitFresh(kp, tx as Transaction);
   } catch (e) {
