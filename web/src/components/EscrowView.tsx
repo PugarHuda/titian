@@ -61,6 +61,12 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
         return (
           <div className={ok ? "checks" : "checks bad"} role={ok ? undefined : "alert"}>
             {!ok && <p><b>Do not pay this escrow.</b> What it says and what Titian will check differ, so an honest transfer could fail its proof.</p>}
+            {/* the seller may take an unpaid escrow back at refundableAt: a transfer must be proven before then */}
+            {ok && !v.released && !v.titian?.paid && v.refundableAt && (
+              v.refundableAt - Date.now() / 1000 < 2 * 3600
+                ? <p><b>Do not pay this escrow now.</b> The seller can take it back {Date.now() / 1000 > v.refundableAt ? "already" : `at ${new Date(v.refundableAt * 1000).toLocaleString()}`}, which leaves too little time to pay and prove the transfer. Ask the seller for a new one.</p>
+                : <p className="note">Pay and prove the transfer before {new Date(v.refundableAt * 1000).toLocaleString()}. After that the seller can take an unpaid escrow back.</p>
+            )}
             <ul>{rows.map(([x, t]) => <li key={t} className={x ? "yes" : "no"}>{t}</li>)}</ul>
           </div>
         );

@@ -77,7 +77,6 @@ pub enum Error {
     EscrowPaid = 37,
     NotOptimistic = 38,
     Claimed = 39,
-    PayeeBusy = 40,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -101,9 +100,6 @@ const ESCROW_REFUND_AFTER: u64 = 86_400;
 /// Bounds of the window a seller gives themselves to dispute an optimistic "I paid".
 const MIN_CLAIM_WINDOW: u64 = 3_600;
 const MAX_CLAIM_WINDOW: u64 = 7 * 86_400;
-/// Open orders that may point at one payee at once: one bank account cannot collect from many
-/// buyers in parallel (the triangulation-fraud pattern of P2P markets).
-const MAX_PAYEE_OPEN: u32 = 5;
 /// Share of each protocol fee kept in the contract as an insurance pool: 20%.
 const INSURANCE_BPS: i128 = 2_000;
 /// Members drawn per dispute.
@@ -378,8 +374,6 @@ enum Key {
     Optimistic(u64),
     /// When the buyer said they paid, for intents on optimistic offers.
     Claimed(u64),
-    /// Open intents per payee hash.
-    PayeeOpen(BytesN<32>),
     /// USDC held back from fees to cover losses.
     Insurance,
 }
@@ -802,10 +796,6 @@ fn unwind(env: &Env, intent_id: u64, i: &Intent, strike_buyer: bool) {
 fn close(env: &Env, intent_id: u64, i: &Intent) {
     env.storage().persistent().remove(&Key::Intent(intent_id));
     env.storage().persistent().remove(&Key::Claimed(intent_id));
-    let o: Offer = load(env, &Key::Offer(i.offer_id));
-    let pk = Key::PayeeOpen(o.payee_hash);
-    let n: u32 = env.storage().persistent().get(&pk).unwrap_or(0);
-    if n <= 1 { env.storage().persistent().remove(&pk) } else { save(env, &pk, &(n - 1)) }
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
     // the case is over however it ended: its jurors are free to leave the pool again
     let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
@@ -1206,12 +1196,6 @@ impl Ramp {
         if env.storage().persistent().has(&open) {
             panic_with_error!(&env, Error::RecipientBusy);
         }
-        let pk = Key::PayeeOpen(o.payee_hash.clone());
-        let busy: u32 = env.storage().persistent().get(&pk).unwrap_or(0);
-        if busy >= MAX_PAYEE_OPEN {
-            panic_with_error!(&env, Error::PayeeBusy);
-        }
-        save(&env, &pk, &(busy + 1));
         let fee = amount * c.fee_bps as i128 / 10_000;
         let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref, fee, disputed: false, onward: Vec::from_iter(&env, onward) };
         save(&env, &Key::Intent(id), &intent);
@@ -1261,7 +1245,7 @@ impl Ramp {
     /// intent expires. From then on only `finalize` or the panel ends the intent.
     pub fn claim_paid(env: Env, by: Address, intent_id: u64) {
         by.require_auth();
-        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let mut i: Intent = load(&env, &Key::Intent(intent_id));
         if by != i.recipient && by != i.caller {
             panic_with_error!(&env, Error::NotParty);
         }
@@ -1274,7 +1258,11 @@ impl Ramp {
         if i.disputed || env.storage().persistent().has(&ck) {
             panic_with_error!(&env, Error::Claimed);
         }
-        // the window is fixed when the claim is made: the seller cannot shorten it afterwards
+        // the window is fixed when the claim is made: the seller cannot shorten it afterwards.
+        // The intent now lives until the window ends, so the seller can still dispute (and a
+        // proof can still settle) after the original expiry.
+        i.expires = i.expires.max(now + window);
+        save(&env, &Key::Intent(intent_id), &i);
         save(&env, &ck, &(now + window));
         PaymentClaimed { intent_id, by, until: now + window }.publish(&env);
     }

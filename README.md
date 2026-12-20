@@ -11,7 +11,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 - Demo video (3:36): https://youtu.be/qOTkGhxQ0Sg
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDLUXGGLEWC6Z6OQYRYZIM4ENG4NAU4KXGTWUZUT3K32NOTHGRNQJTZK`](https://stellar.expert/explorer/testnet/contract/CDLUXGGLEWC6Z6OQYRYZIM4ENG4NAU4KXGTWUZUT3K32NOTHGRNQJTZK)
+- Escrow contract: [`CDV7KJIMZMBFO6SMEV7DU4GQD34DGNMZQD2Q7FXFXMWQGBMJEFAS76MX`](https://stellar.expert/explorer/testnet/contract/CDV7KJIMZMBFO6SMEV7DU4GQD34DGNMZQD2Q7FXFXMWQGBMJEFAS76MX)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -23,7 +23,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
 5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
-6. `cargo test` in `contracts/ramp` (39 tests) verifies two real Reclaim proofs, one of them made on 2026-12-20
+6. `cargo test` in `contracts/ramp` (38 tests) verifies two real Reclaim proofs, one of them made on 2026-12-20
    against Reclaim's public attestor.
 
 ## The problem
@@ -100,8 +100,7 @@ signature verifies unchanged, and changing the context breaks it.
 | Order rules per offer | Sellers set a minimum and maximum order size, and can require that every order is co-signed by the anchor (`gate`, as in ZKP2P's gating service). The anchor co-signs only after SEP-10 sign-in and a per-IP and per-account rate limit (shared across server instances in Upstash Redis), so bots cannot lock the seller's liquidity from fresh accounts. Test: `offer_rules_size_and_gate`. |
 | Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts plus juror stakes and the insurance pool. `/stats` runs the same check live against testnet. Test: `escrow_always_backs_every_offer`. |
 | Juror pool | Anyone with a clean record can stake USDC (`join_panel`, 10 USDC on testnet) to sit on dispute panels. Each dispute draws 3 jurors with the Soroban PRNG, in proportion to stake, never the buyer, the caller or the seller, and the standing arbiters only fill empty seats. A juror is drawn only after an hour in the pool (days in production), so nobody can join just before disputing their own order, and a ruling always needs a majority of the drawn panel. A pool juror who votes against the ruling loses 10% of their stake to the pool jurors who voted with it (Kleros-style coherence), so the honest vote is the paying one. A juror cannot withdraw the stake while on an open case. The pool holds 30 jurors, so a dispute's ledger footprint stays bounded. When it is full, a stake at least 10% higher replaces the lowest-staked juror with no open case, who is refunded. Every stake stays locked for the warmup, so cheap accounts can neither lock the pool nor flush honest jurors out of it. Test: `staked_jurors_are_drawn_for_disputes`. |
-| "I paid", without a proof (opt-in) | For rails that have no zkTLS provider yet, a seller can let an offer accept the buyer's word (`set_optimistic`, 1 hour to 7 days; 6 hours from `/sell`). The buyer's `claim_paid` starts the window, fixed at that moment. If the seller does not dispute it in time, anyone calls `finalize` and the USDC goes to the buyer. If they do, the panel decides as for any dispute. A claimed order can no longer be cancelled out from under the buyer. This is UMA's optimistic assertion, applied to one bank transfer. Test: `optimistic_claims_settle_unless_the_seller_objects`. |
-| Payee cap | At most 5 open orders can point at one payee (bank account) at a time, across all offers. One account cannot collect from many buyers at once, which is how triangulation fraud in P2P markets works. Test: `one_payee_collects_from_few_buyers_at_once`. |
+| "I paid", without a proof (opt-in) | For rails that have no zkTLS provider yet, a seller can let an offer accept the buyer's word (`set_optimistic`, 1 hour to 7 days; 6 hours from `/sell`). The buyer's `claim_paid` starts the window, fixed at that moment. If the seller does not dispute it in time, anyone calls `finalize` and the USDC goes to the buyer. If they do, the panel decides as for any dispute. A claimed order can no longer be cancelled out from under the buyer, and it stays open until the window ends, so a claim made just before expiry still gives the seller the whole window to object. This is UMA's optimistic assertion, applied to one bank transfer. Test: `optimistic_claims_settle_unless_the_seller_objects`. |
 | Insurance pool | 20% of every protocol fee stays in the contract (`insurance`). The admin can pay a loss from it (`cover`), never more than it holds, and every payout is an event. `/stats` shows it in the proof of reserves. Test: `insurance_pool_pays_out_only_what_it_holds`. |
 | Cooldown for no-shows | An order that expires unpaid, or that the panel returns to the seller, is a strike on the buyer. Three strikes within 24 hours and the account cannot open orders until the window passes. Test: `buyers_who_never_pay_cool_down`. |
 | Buyer limits | A new account can reserve up to 100 USDC. Each purchase settled by a proof or by the panel adds 100, up to 1,000. A seller's manual release does not count, so a seller cannot raise a sock-puppet buyer's limit. This bounds how much liquidity one fresh account can lock without paying. |
@@ -171,8 +170,10 @@ Safeguards around the escrow:
   reads the escrow (`get_escrow`), checks that it is the dispute resolver, that the escrow is frozen, holds USDC and
   names this seller in its `engagementId`, then calls the escrow's `resolve_dispute` itself: everything to the buyer
   if a transfer is proven on Titian, otherwise (after 24 hours) back to the seller. A proof that arrives after the
-  freeze still wins. Look-alike terms under another key cannot collect the refund. Tested on testnet: escrow
-  `CDSUT4Y3…` was frozen, proven and resolved by the contract (`node web/scripts/tw-e2e.ts frozen`). Test:
+  freeze still wins. Look-alike terms under another key cannot collect the refund. The 24 hours run from when the
+  seller registers the terms, so the buyer's page shows the deadline and says *do not pay* when less than 2 hours are
+  left to pay and prove. Tested on testnet: escrow
+  `CB7YFXIA…` was frozen, proven and resolved by the contract (`node web/scripts/tw-e2e.ts frozen`). Test:
   `the_contract_resolves_escrow_disputes_by_rule`.
 - **Real rails.** `/api/reclaim/start {escrow, seller}` opens a Reclaim session with `<escrow>:<seller>` as
   `contextMessage`; the callback sees an escrow id instead of an order number and runs the same settlement.

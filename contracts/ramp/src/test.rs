@@ -1067,31 +1067,22 @@ fn optimistic_claims_settle_unless_the_seller_objects() {
     t.ramp.finalize(&i);
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT));
 
+    // a claim made a minute before expiry: the seller still has the whole window to object
+    let late = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    let made = t.env.ledger().timestamp();
+    t.env.ledger().set_timestamp(made + 3_540);
+    t.ramp.claim_paid(&t.buyer, &late);
+    t.env.ledger().set_timestamp(made + 7_000);
+    t.ramp.dispute(&t.seller, &late);
+    assert_eq!(code(t.ramp.try_finalize(&late)), Error::Disputed as u32);
+    t.ramp.vote(&t.admin, &late, &false);
+
     // the seller objects in time: the panel decides, finalize cannot
     let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.claim_paid(&t.buyer, &i2);
     t.ramp.dispute(&t.seller, &i2);
     t.env.ledger().set_timestamp(start + 20_000);
     assert_eq!(code(t.ramp.try_finalize(&i2)), Error::Disputed as u32);
-}
-
-#[test]
-fn one_payee_collects_from_few_buyers_at_once() {
-    let t = setup();
-    let o = offer(&t);
-    let mut ids = std::vec::Vec::new();
-    for _ in 0..5 {
-        let b = Address::generate(&t.env);
-        ids.push(t.ramp.signal_intent(&b, &b, &o, &USDC_UNIT, &None, &None));
-    }
-    let b = Address::generate(&t.env);
-    let busy = |o: u64| t.ramp.try_signal_intent(&b, &b, &o, &USDC_UNIT, &None, &None).unwrap_err().unwrap().get_code();
-    assert_eq!(busy(o), Error::PayeeBusy as u32);
-    // another offer paying the same account shares the cap
-    let o2 = offer(&t);
-    assert_eq!(busy(o2), Error::PayeeBusy as u32);
-    t.ramp.cancel_intent(&ids[0]);
-    t.ramp.signal_intent(&b, &b, &o2, &USDC_UNIT, &None, &None);
 }
 
 #[test]
