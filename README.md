@@ -436,6 +436,37 @@ wallet ──USDC + memo──▶ Fystack MPC treasury ──(policy)──▶ a
    Anything the policy does not allow waits for the approval group (threshold 1), and stays on hold in the
    treasury until then. A leaked anchor API key can therefore only top up the anchor's own account, in small steps.
 
+When something goes wrong the user is never left waiting on a person:
+
+- **Refunds:** if Gaian refuses the order, or reports the payout `failed` or `refunded`, the hot account sends the
+  USDC straight back to the user (memo `refund tq-…`), and the treasury refills the hot account under the same policy.
+- **Float check:** a quote is refused when the hot account cannot cover it, so USDC is never taken in that cannot be
+  paid out.
+- **Screening:** a sender whose deposit Fystack's KYT rejects (webhook) is flagged and cannot cash out again until the
+  screening is approved.
+- **Any asset in:** a path payment counts. A wallet holding only XLM pays the QR, the DEX converts, and the treasury
+  still receives exactly the USDC.
+
+The same cash-out is a **SEP-6 withdrawal** for any Stellar wallet: `GET /sep6/withdraw?funding_method=QR_BR&dest=<PIX
+code>&dest_extra=<BRL>` (or `QR_VN`) answers with the treasury as `account_id` and the `tq-` memo, and polling
+`/sep6/transaction` settles it once the payment is on the ledger (`pending_user_transfer_start` → `pending_anchor` →
+`completed`, or `refunded`). Live CI plays it, paid in XLM.
+
+**Proof of reserves and policy as code.** [`/api/treasury`](https://titian-six.vercel.app/api/treasury) returns a payload
+signed with the anchor's key: the treasury's USDC on the ledger and per Fystack (any indexer lag shown, not hidden),
+and the hot float. The refill policy lives in the repo ([`web/src/lib/fystack-policy.json`](web/src/lib/fystack-policy.json));
+[`/api/treasury?check=policy`](https://titian-six.vercel.app/api/treasury?check=policy) runs each rule through Fystack's
+`POST /policies/rules/validate` and checks that the live policy is the active one, and live CI fails if not.
+
+**Seller vaults.** On `/sell`, a seller can open a Fystack MPC wallet of their own (created through the API, its USDC
+trustline MPC-signed) to keep USDC between sales outside a hot key. A withdrawal can only go back to the seller's own
+account, which the server fixes, and waits for the approval group ([`web/src/lib/vault.ts`](web/src/lib/vault.ts),
+journey [`web/scripts/vault-wallet.ts`](web/scripts/vault-wallet.ts)).
+
+**No wallet needed:** `/cashout` scans a QR with the camera (the browser's own `BarcodeDetector`), and a passkey can
+stand in for a wallet: WebAuthn's PRF extension derives the account's ed25519 seed from the passkey, so the same
+fingerprint always opens the same testnet account and no key is stored ([`web/src/lib/passkey.ts`](web/src/lib/passkey.ts)).
+
 What else is Fystack's here: the treasury is an MPC wallet created through the API (`POST /wallets`,
 `wallet_type: mpc`, Stellar testnet); its USDC trustline was opened by an MPC-signed `PUT /wallets/{id}/asset/{asset}`
 ([`127e5dcd…`](https://stellar.expert/explorer/testnet/tx/127e5dcd648d669994fc5190b5fbfc8f371befe424134e72ffcfbc77248ee73d));
@@ -671,21 +702,29 @@ web/                   Next.js 16 app: buyer + seller UI and the SEP-1/10/12/24/
 scripts/deploy-testnet.sh   build, test, deploy, seed
 ```
 
-### Run it yourself
+### How to run
+
+Nothing to install to try it: everything runs on https://titian-six.vercel.app against Stellar testnet, and
+https://titian-six.vercel.app/judge plays the whole product in one button.
+
+Locally, against the live testnet contract (Node 24+, Rust + the `stellar` CLI only for the contract):
 
 ```bash
-cargo test                          # contract tests
-bash scripts/deploy-testnet.sh      # needs stellar CLI identities + .secrets.env (see the script)
-cd web && npm install && npm run dev
+cargo test                                   # 52 contract tests (contracts/ramp)
+cd web && npm ci && npm test                 # unit tests: sessions, sealing, signing schemes, webhook check
+node scripts/env-local.mjs                   # writes web/.env.local with fresh testnet keys (see .env.example)
+npm run dev                                  # http://localhost:3000
+node scripts/cashout-wallet.ts https://titian-six.vercel.app   # any journey script, against live or http://localhost:3000
 ```
 
-The server needs these environment variables:
+A fresh local key can sign in, quote and read everything, but the live offers are gated by the live anchor's key,
+so reserving them needs your own instance: `bash scripts/deploy-testnet.sh` (stellar CLI identities
+`titian-admin`, `titian-anchor`, `titian-seller-eur`, `titian-seller-brl`, and a `.secrets.env`; see the script)
+deploys, seeds and prints the contract id to put in `NEXT_PUBLIC_CONTRACT_ID`. Every variable is listed, without
+values, in [`web/.env.example`](web/.env.example); Gaian and Fystack are optional (their pages say so when unset).
 
-- `ANCHOR_SECRET`: the relayer / SEP-10 signing key; it also sponsors new buyers' reserves.
-- `TITIAN_MAC_KEY` and `TITIAN_SEAL_KEY`: transaction-id HMAC and payee sealing (derived from `ANCHOR_SECRET` if unset).
-- `DEMO_ATTESTOR_KEY` and `DEMO_PROVIDER_HASH`: for the demo rail.
-- `NEXT_PUBLIC_CONTRACT_ID`.
-- `HOME_DOMAIN`: in production.
-- Optional: `RECLAIM_ORG_TOKEN` (a Reclaim Builder org key, `rorg_…`) and `RECLAIM_PROVIDER_<RAIL>` (a Builder provider id).
+Journey scripts in `web/scripts/` (all public HTTP, no Titian keys): `sep24-wallet.ts`, `sep31-sender.ts`,
+`sep24-classic-withdraw.ts`, `sep6-wallet.ts`, `cashout-wallet.ts` (Fystack + Gaian, then SEP-6 to a QR paid in XLM),
+`vault-wallet.ts` (a seller's MPC vault).
 
 Built for the Build Your Bridge hackathon (December 2026).
