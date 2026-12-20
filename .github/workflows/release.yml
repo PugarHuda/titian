@@ -44,5 +44,9 @@ jobs:
           jq -n --arg repository "${{ github.server_url }}/${{ github.repository }}" --arg commitHash "${{ github.sha }}" \
             --arg jobId "${{ github.job }}" --arg runId "${{ github.run_id }}" --arg contractHash "$WASM_HASH" \
             --arg relativePath contracts/ramp --arg packageName titian-ramp '$ARGS.named' |
-          curl -sS -X POST https://api.stellar.expert/explorer/public/contract-validation/match \
-            -H "Content-Type: application/json" -d @- --max-time 15 || true
+          tee /tmp/match.json >/dev/null
+          # the contract lives on testnet; stellar.expert keeps a list per network
+          for net in testnet public; do
+            curl -sS -X POST "https://api.stellar.expert/explorer/$net/contract-validation/match" \
+              -H "Content-Type: application/json" -d @/tmp/match.json --max-time 15 || true; echo
+          done
