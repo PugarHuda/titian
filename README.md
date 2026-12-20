@@ -60,7 +60,7 @@ below do the same by hand.
 5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury and its appeals.
    `/verify` re-checks any Reclaim claim in your browser (hash, signature, and the rail the contract has on record):
    press **Try the real PayPal proof**.
-6. `cargo test` in `contracts/ramp` (46 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
+6. `cargo test` in `contracts/ramp` (52 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
    against Reclaim's public attestor, and one of those is a PayPal payment.
 7. **A real rail, end to end, on the current contract:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #7
    was paid with a real 2.00 USD sandbox payment (`6KU7280522920972N`). Reclaim's public attestor proved it, the proof
@@ -349,6 +349,7 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
 | SEP-31 receive, classic payments with hash memos, account data entries | `web/src/app/sep31`, `web/src/lib/sep31.ts` |
+| Fee and reserve sponsorship | a buyer never pays a Soroban fee: the anchor submits the reserve, proof and dispute transactions, and CAP-33 sponsors a new buyer's trustline. In judge mode the test wallet signs only its SEP-10 challenge and classic payments |
 | The anchor's SEP-1 `SIGNING_KEY` as an attestation key | `/api/attest?a=G…`: an account's seller and buyer record, signed, so another app can check it without reading Soroban |
 
 **Any anchor can gate an offer.** `gate` is just an address: a seller can name another SEP-10 anchor instead of
@@ -507,12 +508,22 @@ and the contract was redeployed:
   it expire or loses it to the panel. Test: `a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry`.
 - **Both are live on a second contract, not the app's.** The app's contract has no upgrade function, by design, and
   every live record (the PayPal order, the demo video, receipts) points at it, so v1.4 runs beside it:
-  [`CDHSGBY5…`](https://stellar.expert/explorer/testnet/contract/CDHSGBY5TH5C67UD45JUHL4X6PWWJ3OQEGTU5QLJTGSD2PMDRLM6O2F5).
+  [`CCKT5L4Q…`](https://stellar.expert/explorer/testnet/contract/CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V).
   `scripts/v14-testnet.sh` deployed it from `main` and played both features there, and
-  [`docs/v14-testnet.md`](docs/v14-testnet.md) links each of the 12 transactions. In that run a buyer who let an order
+  [`docs/v14-testnet.md`](docs/v14-testnet.md) links each of the 16 transactions. In that run a buyer who let an order
   expire lost the 0.50 USDC deposit to the seller. An early reveal was refused (error 43), and so was a juror who
-  revealed a different vote than it committed (error 45). Two revealed votes then ruled for the buyer. The app's
-  contract is tag `v1.3.1`.
+  revealed a different vote than it committed (error 45). Two revealed votes then ruled for the buyer, and a second
+  dispute ended by mediation (below) with no vote. The app's contract is tag `v1.3.1`.
+- **Also in v1.4, after Bisq, Peach and zkp2p:**
+  - *Mediation before the panel* (`propose_split` / `accept_split`): either owner of a disputed order offers a split,
+    the other accepts, and it settles with no vote, fee, slash or strike. Only the recipient and the seller can agree
+    to one; an anchor acting for the buyer cannot give the buyer's money away. Played on testnet in the run above.
+  - *Limits by rail risk* (`set_rail_risk`): a rail whose payments can be reversed gets a smaller share of each
+    buyer's limit. Test: `risky_rails_get_a_smaller_share_of_the_buyer_limit`.
+  - *Post-settlement hooks* (`set_hook`): the buyer names a contract (a swap, a vault) that may pull the USDC in
+    `on_settle`; whatever it does not take, and everything if it fails, goes to the buyer, so a broken hook cannot
+    hold up a settlement. Test: `a_buyer_can_route_the_usdc_into_a_contract_and_a_broken_hook_still_pays_them`.
+    A Soroswap hook is the obvious first one; it is not written.
 - **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
   stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
   `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
@@ -545,31 +556,33 @@ Notes for the next team building on Soroban:
 
 - **Move the app to v1.4** (running on testnet as a second contract, see the security review), with the web app
   committing and revealing for jurors and showing the deposit on offers that ask for one.
-- **Mediation before a panel**, as in Bisq: the two sides are first offered a split they can both sign, and jurors are
-  drawn only if that fails.
 - **Reputation on-chain for other contracts.** `/api/attest` already gives a signed copy for apps; a contract that
   wants it can read `reputation` and `buyer_stats` directly today. A soulbound token is only worth it once a second
   protocol asks for one.
 - **Encrypted chat per order** (buyer and seller exchange X25519 keys derived from their wallets and post ciphertext
   to the anchor). Not built: the sealed payee box already covers the one secret an order needs, and chat adds
   moderation questions a hackathon should not answer in a hurry.
-- **Dutch-auction pricing and a Soroswap leg.** Offers float today (`premium_bps` over the oracle); a premium that
-  falls over time, and a post-settlement swap into XLM or another asset, both fit the hooks item above.
+- **Dutch-auction pricing and a Soroswap hook.** Offers float today (`premium_bps` over the oracle); a premium that
+  falls over time is a small change to `price_of`, and a Soroswap swap is one `on_settle` contract for v1.4's hooks.
 - **Cross-chain cash-out** (Circle CCTP or Allbridge) for a buyer who wants the USDC on another chain. Not started:
-  it belongs after the post-settlement hook, as one hook.
-- **Passkey wallets and SEP-45** web auth for buyers who have no wallet. Not started: smart-wallet contracts
+  with v1.4's hooks it is one more `on_settle` contract.
+- **Seedless wallets (Cavos, passkeys, SEP-45)** for buyers who have no wallet. Cavos (a hackathon sponsor) gives a
+  Google-login Stellar wallet, but it needs an app id from its dashboard, and its documented Stellar calls are
+  `execute` and `invokeContract`, not signing a raw XDR, which SEP-10 needs. So it is not in this build. Not started: smart-wallet contracts
   (passkey-kit) change how every order is signed, so this is a project of its own, not a patch.
 - **zk-email (DKIM) proofs** of bank notification emails, for banks that no attestor can log in to.
 - **A second, self-hosted attestor**, so rails can require 2-of-2 instead of trusting Reclaim alone.
-- **Post-settlement hooks**, as in zkp2p v2: a buyer names a contract to call with the USDC (swap, deposit, pay).
 - **Mainnet checklist:** an external audit; an admin key in a multisig or behind a timelock; a juror pool that the
   team does not run; mainnet Reflector feeds for every corridor; and Redis made required (without it the anchor's rate
   limits fall back to per-server memory).
 
 ## Repository
 
+`contracts/ramp` on `main` is v1.4. The web app talks to the deployed v1.3.1 (tag `v1.3.1`), which still has the
+open `vote` that v1.4 replaced with `commit_vote` / `reveal_vote`; its bindings are generated from that tag.
+
 ```
-contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 49 tests
+contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 52 tests
   src/lib.rs           offers, intents, fulfill, panel disputes, bonds, remittances, limits, fee, Reflector band, SEP-24 status
   src/proof.rs         claim digest, JSON field reader, decimal parser (pure, no_std)
   src/test.rs          signed-claim tests incl. a real Reclaim production proof, and the escrow invariant fuzz test

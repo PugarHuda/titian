@@ -34,7 +34,7 @@ CID=$(stellar contract deploy --wasm "$WASM" --source titian-admin $N --alias ti
 echo "deployed $CID" >&2
 stellar contract extend --id "$CID" --ledgers-to-extend 3000000 --source titian-admin $N >/dev/null 2>&1 || true
 : > "$OUT"
-log "# Contract v1.4 on testnet, beside the live v1.3.1 contract"
+log "# Contract v1.4 (main) on testnet, beside the live v1.3.1 contract"
 log ""
 log "Played by \`scripts/v14-testnet.sh\` on $(date -u '+%Y-%m-%d %H:%M UTC'). Contract [\`$CID\`]($EXPERT/contract/$CID),"
 log "WASM sha256 \`$(sha256sum "$WASM" | cut -c1-16)…\`, built from \`main\`. Orders expire after $TTL s here so expiry can be shown."
@@ -106,4 +106,18 @@ step "v14-j1 reveals: for the buyer"
 invoke v14-j2 reveal_vote --arbiter v14-j2 --intent_id "$B" --to_buyer true --salt "$S2" >/dev/null
 step "v14-j2 reveals: for the buyer, which makes two and executes the ruling"
 log "- Buyer's USDC: $(usdc "$B1") → $(usdc "$(bal v14-buyer)") (the order less the fee, 1.00 from the seller's bond, and the deposit back)"
+
+log ""
+log "## The two sides settle a dispute themselves (mediation, before any vote)"
+log ""
+C=$(invoke v14-buyer signal_intent --caller v14-buyer --recipient v14-buyer --offer_id "$OFFER" --amount 100000000 | tr -d '"')
+step "Buyer reserves 10 USDC (order $C)"
+invoke v14-buyer dispute --by v14-buyer --intent_id "$C" >/dev/null
+step "Buyer disputes order $C"
+invoke v14-seller propose_split --by v14-seller --intent_id "$C" --buyer_bps 4000 >/dev/null
+step "Seller proposes the buyer keeps 40% (\`propose_split\`)"
+B2=$(bal v14-buyer)
+invoke v14-buyer accept_split --by v14-buyer --intent_id "$C" >/dev/null
+step "Buyer accepts (\`accept_split\`): no vote, no fee, no slash; the jurors are released"
+log "- Buyer's USDC: $(usdc "$B2") → $(usdc "$(bal v14-buyer)") (4.00 of the order plus the 0.50 deposit back); 6.00 returned to the offer"
 echo "CID=$CID"

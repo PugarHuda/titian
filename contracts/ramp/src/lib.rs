@@ -23,7 +23,7 @@ use oracle::{Asset, ReflectorClient};
 use tw::TwClient;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
-    xdr::ToXdr, Address, Bytes, BytesN, Env, Map, String, Symbol, Vec,
+    xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Map, String, Symbol, Val, Vec,
 };
 
 /// Fixed-point scale for prices: fiat units per 1 USDC, times 10^7.
@@ -89,6 +89,8 @@ pub enum Error {
     RevealOpen = 44,
     /// Commit-reveal: no commitment from this juror, or the vote and salt do not match it.
     BadReveal = 45,
+    /// Mediation: no split proposed, or the proposer tried to accept its own.
+    NoSplit = 46,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -288,6 +290,14 @@ pub struct Votes {
     pub seller: Vec<Address>,
 }
 
+/// Mediation, as in Bisq: one side offers the buyer `buyer_bps` of a disputed order.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Split {
+    pub by: Address,
+    pub buyer_bps: u32,
+}
+
 /// A buyer's refundable deposit on one intent.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -430,6 +440,22 @@ enum Key {
     /// The deposit an open intent's buyer locked: back when the order ends any other way,
     /// the seller's when the buyer lets it expire or loses it to the panel.
     Deposit(u64),
+    /// Mediation: a split of a disputed order one side proposed, waiting for the other.
+    Split(u64),
+    /// Share (bps) of a buyer's limit usable on a rail, by how easily its payments reverse.
+    RailRisk(Symbol),
+    /// Post-settlement hook: a contract the buyer named to receive the USDC (swap, deposit, pay).
+    Hook(u64),
+}
+
+/// A post-settlement hook ran: `pulled` is what it took, the rest went to the buyer.
+#[contractevent]
+pub struct HookCalled {
+    #[topic]
+    pub intent_id: u64,
+    pub hook: Address,
+    pub ok: bool,
+    pub pulled: i128,
 }
 
 #[contractevent]
@@ -906,6 +932,14 @@ fn bump_rep(env: &Env, key: Key, amount: i128, secs: u64) {
     save(env, &key, &rep);
 }
 
+/// A split gives away part of someone's money, so only the two owners agree to one: the
+/// recipient and the seller. The caller (an anchor acting for the buyer) cannot.
+fn split_party(env: &Env, by: &Address, i: &Intent, o: &Offer) {
+    if *by != i.recipient && *by != o.seller {
+        panic_with_error!(env, Error::NotParty);
+    }
+}
+
 fn party(env: &Env, by: &Address, i: &Intent, o: &Offer) {
     if *by != i.caller && *by != i.recipient && *by != o.seller {
         panic_with_error!(env, Error::NotParty);
@@ -918,6 +952,7 @@ fn party(env: &Env, by: &Address, i: &Intent, o: &Offer) {
 /// `proven`: settled by a proof or the arbiter. Only those count toward the buyer's limit, so a
 /// seller releasing to a sock-puppet buyer cannot farm limits.
 fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool) {
+    let hook: Option<Address> = env.storage().persistent().get(&Key::Hook(intent_id));
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
     o.locked -= i.amount;
     o.sold += i.amount;
@@ -981,9 +1016,31 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
             save(env, &Key::Onward(intent_id), &id);
             OfferCreated { offer_id: id, seller: i.recipient.clone(), currency: w.currency.clone(), price_e7, amount: net }.publish(env);
         }
-        None => t.transfer(&me, &i.recipient, &net),
+        None => pay_out(env, intent_id, &i.recipient, net, hook),
     }
     IntentFulfilled { intent_id, recipient: i.recipient.clone(), amount: net, payment_id }.publish(env);
+}
+
+/// Pays the buyer, through their hook if they named one: the hook may pull up to `net` with
+/// `transfer_from` inside `on_settle(intent_id, recipient, amount)`. Whatever it does not pull,
+/// and everything if it fails (its changes roll back), goes to the recipient directly, so a
+/// broken hook can never hold up a settlement or keep the buyer's USDC.
+fn pay_out(env: &Env, intent_id: u64, recipient: &Address, net: i128, hook: Option<Address>) {
+    let t = token::Client::new(env, &cfg(env).usdc);
+    let me = env.current_contract_address();
+    let mut left = net;
+    if let Some(h) = hook {
+        let exp = env.ledger().sequence() + 1;
+        t.approve(&me, &h, &net, &exp);
+        let args: Vec<Val> = Vec::from_array(env, [intent_id.into_val(env), recipient.into_val(env), net.into_val(env)]);
+        let ok = matches!(env.try_invoke_contract::<Val, soroban_sdk::Error>(&h, &Symbol::new(env, "on_settle"), args), Ok(Ok(_)));
+        left = t.allowance(&me, &h);
+        t.approve(&me, &h, &0, &exp);
+        HookCalled { intent_id, hook: h, ok, pulled: net - left }.publish(env);
+    }
+    if left > 0 {
+        t.transfer(&me, recipient, &left);
+    }
 }
 
 /// Returns an intent's USDC to its offer. `strike`: the buyer let it expire or lost it.
@@ -1015,6 +1072,8 @@ fn close(env: &Env, intent_id: u64, i: &Intent) {
     }
     env.storage().persistent().remove(&Key::Intent(intent_id));
     env.storage().persistent().remove(&Key::Claimed(intent_id));
+    env.storage().persistent().remove(&Key::Split(intent_id));
+    env.storage().persistent().remove(&Key::Hook(intent_id));
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
     // the case is over however it ended: its jurors are free to leave the pool again
     let mut panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
@@ -1199,6 +1258,16 @@ impl Ramp {
     pub fn set_provider(env: Env, name: Symbol, spec: ProviderSpec) {
         cfg(&env).admin.require_auth();
         save(&env, &Key::Provider(name), &spec);
+    }
+
+    /// How much of a buyer's limit an order on this rail may use, in bps (100..=10_000), after
+    /// Peach and HodlHodl, which rank payment methods by chargeback risk. Only lowers limits.
+    pub fn set_rail_risk(env: Env, name: Symbol, limit_bps: u32) {
+        cfg(&env).admin.require_auth();
+        if !(100..=10_000).contains(&limit_bps) {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        save(&env, &Key::RailRisk(name), &limit_bps);
     }
 
     /// Fee (capped at 1%), dispute panel, seller bond and buyer limits. Applies to intents
@@ -1401,7 +1470,10 @@ impl Ramp {
             panic_with_error!(&env, Error::InsufficientLiquidity);
         }
         let c = cfg(&env);
-        if amount > buyer_limit(&env, &c, &recipient) {
+        // a rail where payments can be clawed back (card-funded wallets, PayPal goods) gets a
+        // smaller share of the buyer's limit; 10_000 bps (the default) is the full limit
+        let rail: u32 = env.storage().persistent().get(&Key::RailRisk(o.provider.clone())).unwrap_or(10_000);
+        if amount > buyer_limit(&env, &c, &recipient) * rail as i128 / 10_000 {
             panic_with_error!(&env, Error::OverLimit);
         }
         let br: Reputation = env.storage().persistent().get(&Key::Buyer(recipient.clone())).unwrap_or_default();
@@ -1493,6 +1565,65 @@ impl Ramp {
         } else {
             save(&env, &Key::BuyerDeposit(offer_id), &bps);
         }
+    }
+
+    /// Mediation before the panel rules: either side of a disputed order proposes that the buyer
+    /// gets `buyer_bps` of it and the seller the rest. A new proposal replaces the old one.
+    pub fn propose_split(env: Env, by: Address, intent_id: u64, buyer_bps: u32) {
+        by.require_auth();
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let o: Offer = load(&env, &Key::Offer(i.offer_id));
+        split_party(&env, &by, &i, &o);
+        if !i.disputed {
+            panic_with_error!(&env, Error::NotDisputed);
+        }
+        if env.storage().persistent().has(&Key::Ruling(intent_id)) {
+            panic_with_error!(&env, Error::Ruled);
+        }
+        if buyer_bps > 10_000 {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        save(&env, &Key::Split(intent_id), &Split { by, buyer_bps });
+    }
+
+    /// The other side accepts the split: the buyer's share goes to the recipient, the rest back
+    /// to the offer. No fee, no bond slashed, no strike and no limit change: nobody lost, and the
+    /// drawn jurors are released without voting.
+    pub fn accept_split(env: Env, by: Address, intent_id: u64) {
+        by.require_auth();
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let mut o: Offer = load(&env, &Key::Offer(i.offer_id));
+        split_party(&env, &by, &i, &o);
+        let sk = Key::Split(intent_id);
+        let sp: Split = env.storage().persistent().get(&sk).unwrap_or_else(|| panic_with_error!(&env, Error::NoSplit));
+        if sp.by == by {
+            panic_with_error!(&env, Error::NoSplit);
+        }
+        if env.storage().persistent().has(&Key::Ruling(intent_id)) {
+            panic_with_error!(&env, Error::Ruled);
+        }
+        let to_buyer = i.amount * sp.buyer_bps as i128 / 10_000;
+        o.locked -= i.amount;
+        o.available += i.amount - to_buyer;
+        save(&env, &Key::Offer(i.offer_id), &o);
+        if to_buyer > 0 {
+            token::Client::new(&env, &cfg(&env).usdc).transfer(&env.current_contract_address(), &i.recipient, &to_buyer);
+        }
+        env.storage().persistent().remove(&sk);
+        close(&env, intent_id, &i);
+        set_ref(&env, &i, intent_id, if to_buyer > 0 { RefState::Completed } else { RefState::Cancelled });
+    }
+
+    /// The buyer names a contract to receive their USDC when this order settles (as in zkp2p v2's
+    /// post-intent hooks): a swap, a savings vault, a bill payment. Not for remittances, whose
+    /// USDC becomes a cash-out offer instead.
+    pub fn set_hook(env: Env, intent_id: u64, hook: Address) {
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        i.recipient.require_auth();
+        if !i.onward.is_empty() {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        save(&env, &Key::Hook(intent_id), &hook);
     }
 
     /// The deposit an open intent's buyer locked, if its offer asks for one.

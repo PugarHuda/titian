@@ -1409,3 +1409,95 @@ fn a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry() {
     let stranger = Address::generate(&t.env);
     assert!(t.ramp.try_signal_intent(&stranger, &stranger, &o, &(10 * USDC_UNIT), &None, &None).is_err());
 }
+
+#[test]
+fn the_two_sides_can_settle_a_dispute_without_the_panel() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    // only a disputed order is mediated, and only by its two owners
+    assert_eq!(code(t.ramp.try_propose_split(&t.seller, &i, &4_000)), Error::NotDisputed as u32);
+    t.ramp.dispute(&t.buyer, &i);
+    let stranger = Address::generate(&t.env);
+    assert_eq!(code(t.ramp.try_propose_split(&stranger, &i, &4_000)), Error::NotParty as u32);
+    assert_eq!(code(t.ramp.try_propose_split(&t.seller, &i, &10_001)), Error::BadAmount as u32);
+    assert_eq!(code(t.ramp.try_accept_split(&t.buyer, &i)), Error::NoSplit as u32);
+    t.ramp.propose_split(&t.seller, &i, &4_000);
+    // the proposer cannot accept its own split
+    assert_eq!(code(t.ramp.try_accept_split(&t.seller, &i)), Error::NoSplit as u32);
+    let bond = t.ramp.offer(&o).bond;
+    t.ramp.accept_split(&t.buyer, &i);
+    // 40% to the buyer, 60% back to the offer; no fee, no slash, no lost dispute on record
+    assert_eq!(t.usdc.balance(&t.buyer), 4 * USDC_UNIT);
+    let of = t.ramp.offer(&o);
+    assert_eq!((of.available, of.locked, of.bond), (96 * USDC_UNIT, 0, bond));
+    assert_eq!(t.ramp.reputation(&t.seller).lost, 0);
+    assert!(t.ramp.try_intent(&i).is_err(), "the order is closed");
+}
+
+#[test]
+fn risky_rails_get_a_smaller_share_of_the_buyer_limit() {
+    let t = setup();
+    let o = offer(&t);
+    // a new buyer may reserve its whole 100 USDC limit on a safe rail; offer holds 100
+    assert_eq!(code(t.ramp.try_set_rail_risk(&symbol_short!("wise"), &50)), Error::BadAmount as u32);
+    t.ramp.set_rail_risk(&symbol_short!("wise"), &2_500); // a quarter of the limit on this rail
+    assert_eq!(code(t.ramp.try_signal_intent(&t.buyer, &t.buyer, &o, &(26 * USDC_UNIT), &None, &None)), Error::OverLimit as u32);
+    t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(25 * USDC_UNIT), &None, &None);
+}
+
+// ---- post-settlement hooks ----
+
+/// A savings vault a buyer can send their USDC into on settlement.
+#[contract]
+pub struct Vault;
+
+#[contractimpl]
+impl Vault {
+    pub fn __constructor(env: Env, ramp: Address, usdc: Address) {
+        env.storage().instance().set(&symbol_short!("ramp"), &ramp);
+        env.storage().instance().set(&symbol_short!("usdc"), &usdc);
+    }
+    pub fn on_settle(env: Env, _intent_id: u64, recipient: Address, amount: i128) {
+        let ramp: Address = env.storage().instance().get(&symbol_short!("ramp")).unwrap();
+        let usdc: Address = env.storage().instance().get(&symbol_short!("usdc")).unwrap();
+        let me = env.current_contract_address();
+        token::Client::new(&env, &usdc).transfer_from(&me, &ramp, &me, &amount);
+        let b: i128 = env.storage().instance().get(&recipient).unwrap_or(0);
+        env.storage().instance().set(&recipient, &(b + amount));
+    }
+    pub fn saved(env: Env, who: Address) -> i128 {
+        env.storage().instance().get(&who).unwrap_or(0)
+    }
+}
+
+#[contract]
+pub struct BrokenHook;
+
+#[contractimpl]
+impl BrokenHook {
+    pub fn on_settle(_env: Env, _intent_id: u64, _recipient: Address, _amount: i128) {
+        panic!("this hook is broken");
+    }
+}
+
+#[test]
+fn a_buyer_can_route_the_usdc_into_a_contract_and_a_broken_hook_still_pays_them() {
+    let t = setup();
+    let o = offer(&t);
+    let vault = t.env.register(Vault, (t.ramp.address.clone(), t.usdc.address.clone()));
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.set_hook(&i, &vault);
+    let now = t.env.ledger().timestamp();
+    t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &context(i, "9.30", "seller-wise-42", "EUR", "777", now * 1000), now as u32));
+    assert_eq!(t.usdc.balance(&t.buyer), 0, "the USDC went into the vault");
+    assert_eq!(VaultClient::new(&t.env, &vault).saved(&t.buyer), net(10 * USDC_UNIT));
+    assert_eq!(t.usdc.allowance(&t.ramp.address, &vault), 0, "no allowance is left behind");
+
+    let broken = t.env.register(BrokenHook, ());
+    let j = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.set_hook(&j, &broken);
+    let ctx = context(j, "9.30", "seller-wise-42", "EUR", "778", now * 1000);
+    t.ramp.fulfill(&j, &sign(&t.env, &t.sk, &ctx, now as u32));
+    assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT), "a failing hook falls back to paying the buyer");
+}
