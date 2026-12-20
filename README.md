@@ -463,6 +463,9 @@ trustline MPC-signed) to keep USDC between sales outside a hot key. A withdrawal
 account, which the server fixes, and waits for the approval group ([`web/src/lib/vault.ts`](web/src/lib/vault.ts),
 journey [`web/scripts/vault-wallet.ts`](web/scripts/vault-wallet.ts)).
 
+The anchor's hot account is saved in the workspace's Fystack address book ("Titian anchor hot account"), so the one
+address the policy lets the anchor key refill without approval is also the named, trusted recipient in the dashboard.
+
 **No wallet needed:** `/cashout` scans a QR with the camera (the browser's own `BarcodeDetector`), and a passkey can
 stand in for a wallet: WebAuthn's PRF extension derives the account's ed25519 seed from the passkey, so the same
 fingerprint always opens the same testnet account and no key is stored ([`web/src/lib/passkey.ts`](web/src/lib/passkey.ts)).
