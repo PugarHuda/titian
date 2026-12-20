@@ -9,6 +9,7 @@ import { Steps } from "./Bridge";
 import { useT } from "./Lang";
 import { EXPERT, HORIZON_URL, PASSPHRASE } from "@/lib/config";
 import { payQr } from "@/lib/payQr";
+import { useNow } from "@/lib/useNow";
 
 type OfferRow = {
   id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number;
@@ -99,7 +100,7 @@ export function BuyFlow({
   const [making, setMaking] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState<{ hash?: string; context?: string } | null>(null);
-  const [now, setNow] = useState(0);
+  const now = useNow();
   const [testSecret, setTestSecret] = useState("");
   const [needsTrust, setNeedsTrust] = useState(false);
   // remittance: pay here, the USDC becomes a cash-out offer that pays someone else's bank
@@ -110,6 +111,7 @@ export function BuyFlow({
   const [note, setNote] = useState("");
   const [panel, setPanel] = useState({ k: 2, n: 3 });
 
+  const atStart = step === 0; // reload when back on the first step: offers change after each order
   useEffect(() => {
     fetch("/api/offers").then((r) => r.json()).then((j) => {
       const list: OfferRow[] = j.offers ?? [];
@@ -120,13 +122,7 @@ export function BuyFlow({
       setCurrency(preset?.currency ?? list[0]?.currency ?? "");
       if (preset) setOfferId(preset.id);
     }).catch(() => setErr("Could not load sellers. Refresh to try again."));
-  }, [presetOffer, step === 0]); // reload when back on the first step: offers change after each order
-  useEffect(() => {
-    const tick = () => setNow(Date.now() / 1000);
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, []);
+  }, [presetOffer, atStart]);
   useEffect(() => {
     if (!account) return;
     fetch(`/api/account?a=${account}`).then((r) => r.json()).then((j) => setLimit(j.limit ?? null)).catch(() => {});
@@ -144,11 +140,12 @@ export function BuyFlow({
   // any currency the Reflector forex feed prices can be the payout leg
   const payoutChoices = PAYOUT_CURRENCIES.filter((c) => c !== currency);
   const payoutCur = payoutChoices.includes(payout) ? payout : payoutChoices[0] ?? "";
-  const [payoutFair, setPayoutFair] = useState<number | null>(null);
+  // the rate is kept with the currency it is for, so a stale one never shows for a new currency
+  const [fairOf, setFairOf] = useState<{ c: string; v: number | null }>({ c: "", v: null });
+  const payoutFair = fairOf.c === payoutCur ? fairOf.v : null;
   useEffect(() => {
     if (!remit || !payoutCur) return;
-    setPayoutFair(null);
-    fetch(`/api/fair?c=${payoutCur}`).then((r) => r.json()).then((r) => setPayoutFair(r.fair ?? null), () => {});
+    fetch(`/api/fair?c=${payoutCur}`).then((r) => r.json()).then((r) => setFairOf({ c: payoutCur, v: r.fair ?? null }), () => {});
   }, [remit, payoutCur]);
 
   async function connectWalletAndSignIn() {

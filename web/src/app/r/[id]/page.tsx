@@ -25,6 +25,7 @@ export default async function Track({ params }: PageProps<"/r/[id]">) {
   }
   const n = (x: bigint) => Number(x) / 1e7;
   const price = o.premium_bps == null ? n(o.price_e7) : n((await c.offer_price({ offer_id: offerId })).result);
+  // eslint-disable-next-line react-hooks/purity -- a server component rendered per request: now is the request time
   const now = Math.floor(Date.now() / 1000);
   const expired = now > Number(o.expires);
   const total = n(o.sold) + n(o.available) + n(o.locked);

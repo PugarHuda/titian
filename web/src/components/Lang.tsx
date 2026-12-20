@@ -10,6 +10,8 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "The DEX has no XLM to USDC path right now": "DEX belum punya jalur XLM ke USDC saat ini",
+    "Paying about {x} XLM (at most {m}) for {n} USDC…": "Membayar sekitar {x} XLM (paling banyak {m}) untuk {n} USDC…",
     "signer is this anchor's SIGNING_KEY (stellar.toml)": "penanda tangan adalah SIGNING_KEY anchor ini (stellar.toml)",
     "ed25519 signature covers the payload": "tanda tangan ed25519 mencakup isi payload",
     "seller vault": "vault seller",
@@ -123,6 +125,8 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "The DEX has no XLM to USDC path right now": "A DEX não tem caminho de XLM para USDC agora",
+    "Paying about {x} XLM (at most {m}) for {n} USDC…": "Pagando cerca de {x} XLM (no máximo {m}) por {n} USDC…",
     "signer is this anchor's SIGNING_KEY (stellar.toml)": "o signatário é a SIGNING_KEY desta âncora (stellar.toml)",
     "ed25519 signature covers the payload": "a assinatura ed25519 cobre o payload",
     "seller vault": "cofre do vendedor",

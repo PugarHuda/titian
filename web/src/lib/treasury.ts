@@ -11,7 +11,7 @@
 //
 // The user's USDC therefore sits in MPC custody, not in a hot key, from the moment it arrives;
 // the hot key only ever holds one float, which the treasury tops up under a written policy.
-import { Asset, BASE_FEE, Horizon, Memo, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, BASE_FEE, Claimant, Horizon, Memo, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
@@ -134,14 +134,21 @@ async function refillHot(amount: string, tag: string, note: string): Promise<Ref
 async function refund(p: Pending, memo: string, amount: string, why: string) {
   const kp = anchorKeypair();
   const h = new Horizon.Server(HORIZON_URL);
+  const usdc = new Asset("USDC", USDC_ISSUER);
+  // a sender who has dropped the USDC trustline since (or paid with XLM and never had one) cannot
+  // take a payment: the refund becomes a claimable balance only they can claim, whenever they add it back
+  const user = await h.loadAccount(p.account).catch(() => null);
+  const canTake = user?.balances.some((b) => "asset_code" in b && b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER);
   const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
-    .addOperation(Operation.payment({ destination: p.account, asset: new Asset("USDC", USDC_ISSUER), amount }))
+    .addOperation(canTake
+      ? Operation.payment({ destination: p.account, asset: usdc, amount })
+      : Operation.createClaimableBalance({ asset: usdc, amount, claimants: [new Claimant(p.account, Claimant.predicateUnconditional())] }))
     .addMemo(Memo.text(`refund ${memo}`.slice(0, 28)))
     .setTimeout(60).build();
   tx.sign(kp);
   const sent = await submitFresh(kp, tx);
   const refill = await refillHot(amount, `${memo}:refund`, `Titian refill after refunding cash-out ${memo}: ${why}`.slice(0, 200));
-  return { refunded: amount, refund: sent.hash, reason: why, refill };
+  return { refunded: amount, refund: sent.hash, as: canTake ? "payment" : "claimable balance", reason: why, refill };
 }
 
 async function payOut(p: Pending, memo: string, hash: string) {

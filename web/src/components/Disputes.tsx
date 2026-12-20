@@ -31,7 +31,7 @@ export function Disputes() {
     setDetails(Object.fromEntries(orders.map((x, k) => [x.intentId, ds[k]])));
   };
   // RPC nodes can lag a ledger behind a fresh note or vote: refresh while the page is open
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
+  useEffect(() => { const first = setTimeout(load, 0); const t = setInterval(load, 15000); return () => { clearTimeout(first); clearInterval(t); }; }, []);
 
   async function connect() {
     try {
@@ -157,7 +157,7 @@ export function Disputes() {
           </li>
           <li>
             Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.
-            If the bond is short, the insurance pool (20% of fees) pays the rest, up to what that seller's own sales paid into it, by rule: no one decides it.
+            If the bond is short, the insurance pool (20% of fees) pays the rest, up to what that seller&apos;s own sales paid into it, by rule: no one decides it.
           </li>
           <li>
             Orders of 100 USDC or more wait 24 hours after a ruling. The losing side can appeal once by posting 5% of the order: a new

@@ -28,8 +28,12 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
   const [usdc, setUsdc] = useState<number | null>(null);
   const [mode, setMode] = useState<"sell" | "cashout">(w24 ? "cashout" : "sell");
   const [currency, setCurrency] = useState(w24?.currency && /^[A-Z]{3}$/.test(w24.currency) ? w24.currency : "EUR");
-  const [fair, setFair] = useState<number | null>(null);
-  const [price, setPrice] = useState("");
+  const [fairOf, setFairOf] = useState<{ c: string; v: number | null }>({ c: "", v: null });
+  const fair = fairOf.c === currency ? fairOf.v : null;
+  // null until the seller types: the default follows the oracle and the mode (selling earns a
+  // small premium; cashing out takes the oracle rate so it fills fast)
+  const [priceEdit, setPrice] = useState<string | null>(null);
+  const price = priceEdit ?? (fair ? (fair * (mode === "sell" ? 1.01 : 1)).toFixed(4) : "");
   const [amount, setAmount] = useState(w24?.amount ?? "100");
   const [rail, setRail] = useState("demo");
   const [payee, setPayee] = useState("");
@@ -54,21 +58,18 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
   const [maxOrder, setMaxOrder] = useState("");
   const [gated, setGated] = useState(true);
   const [floating, setFloating] = useState(true);
-  const [premium, setPremium] = useState("1");
+  const [premiumEdit, setPremium] = useState<string | null>(null);
+  const premium = premiumEdit ?? (mode === "sell" ? "1" : "0");
   const [policy, setPolicy] = useState({ anchor: "", bondBps: 0 });
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [notify, setNotify] = useState(false);
   const seen = useRef<Set<number> | null>(null);
 
   useEffect(() => {
-    setFair(null);
-    fetch(`/api/fair?c=${currency}`).then((r) => r.json()).then((j) => setFair(j.fair ?? null));
+    fetch(`/api/fair?c=${currency}`).then((r) => r.json()).then((j) => setFairOf({ c: currency, v: j.fair ?? null }));
   }, [currency]);
-  // selling earns a small premium; cashing out takes the oracle rate so it fills fast
-  useEffect(() => {
-    if (fair) setPrice((fair * (mode === "sell" ? 1.01 : 1)).toFixed(4));
-    setPremium(mode === "sell" ? "1" : "0");
-  }, [fair, mode]);
+  const pickMode = (m: "sell" | "cashout") => { setMode(m); setPrice(null); setPremium(null); };
+  const pickCurrency = (c: string) => { setCurrency(c); setPrice(null); };
 
   async function refresh(a = addr) {
     if (!a) return;
@@ -126,6 +127,7 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
     const { secret, jwt } = JSON.parse(saved) as { secret: string; jwt: string };
     const kp = Keypair.fromSecret(secret);
     testKey = { pub: kp.publicKey(), sign: (xdr) => { const t = TransactionBuilder.fromXDR(xdr, PASSPHRASE); t.sign(kp); return t.toXDR(); } };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a one-off restore from sessionStorage after hydration
     setAddr(kp.publicKey());
     refresh(kp.publicKey());
     const poll = () => fetch(`/sep24/transaction?id=${w24.txid}`, { headers: { authorization: `Bearer ${jwt}` } }).then((r) => r.json()).then((j) => j.transaction && setW24Status(j.transaction)).catch(() => {});
@@ -276,7 +278,7 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
               {t("Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.")}
             </p>
             <label htmlFor="ccur">{t("Currency")}</label>
-            <select id="ccur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <select id="ccur" value={currency} onChange={(e) => pickCurrency(e.target.value)}>
               {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
             </select>
             <label htmlFor="cpayee">{t("Your account that buyers pay")}</label>
@@ -308,8 +310,8 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         )}
         {!w24 && <p className="note"><a href="/withdraw">Or withdraw the way a wallet does (SEP-24) →</a></p>}
         <div className="mode" role="group" aria-label="What you want to do">
-          <button type="button" aria-pressed={mode === "sell"} onClick={() => setMode("sell")}>{t("Sell to buyers")}</button>
-          <button type="button" aria-pressed={mode === "cashout"} onClick={() => setMode("cashout")}>{t("Cash out to my bank")}</button>
+          <button type="button" aria-pressed={mode === "sell"} onClick={() => pickMode("sell")}>{t("Sell to buyers")}</button>
+          <button type="button" aria-pressed={mode === "cashout"} onClick={() => pickMode("cashout")}>{t("Cash out to my bank")}</button>
         </div>
         <p className="sub mt">
           {mode === "sell"
@@ -322,7 +324,7 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         )}
         <div className="field">
           <label htmlFor="cur">Currency you want to receive</label>
-          <select id="cur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+          <select id="cur" value={currency} onChange={(e) => pickCurrency(e.target.value)}>
             {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
           </select>
         </div>

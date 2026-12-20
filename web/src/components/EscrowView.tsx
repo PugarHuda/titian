@@ -2,6 +2,7 @@
 // Buyer's view of one Trustless Work escrow: its terms, then sign in and prove the transfer.
 import { useEffect, useState } from "react";
 import { EXPERT } from "@/lib/config";
+import { useNow } from "@/lib/useNow";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
 
 type View = {
@@ -11,6 +12,7 @@ type View = {
 type Released = { proveTx?: string; statusTx: string; approveTx: string; releaseTx: string };
 
 export function EscrowView({ escrow, seller }: { escrow: string; seller: string }) {
+  const now = useNow();
   const [v, setV] = useState<View | null>(null);
   const [err, setErr] = useState("");
   const [token, setToken] = useState("");
@@ -63,8 +65,8 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
             {!ok && <p><b>Do not pay this escrow.</b> What it says and what Titian will check differ, so an honest transfer could fail its proof.</p>}
             {/* the seller may take an unpaid escrow back at refundableAt: a transfer must be proven before then */}
             {ok && !v.released && !v.titian?.paid && v.refundableAt && (
-              v.refundableAt - Date.now() / 1000 < 2 * 3600
-                ? <p><b>Do not pay this escrow now.</b> The seller can take it back {Date.now() / 1000 > v.refundableAt ? "already" : `at ${new Date(v.refundableAt * 1000).toLocaleString()}`}, which leaves too little time to pay and prove the transfer. Ask the seller for a new one.</p>
+              v.refundableAt - now < 2 * 3600
+                ? <p><b>Do not pay this escrow now.</b> The seller can take it back {now > v.refundableAt ? "already" : `at ${new Date(v.refundableAt * 1000).toLocaleString()}`}, which leaves too little time to pay and prove the transfer. Ask the seller for a new one.</p>
                 : <p className="note">Pay and prove the transfer before {new Date(v.refundableAt * 1000).toLocaleString()}. After that the seller can take an unpaid escrow back.</p>
             )}
             <ul>{rows.map(([x, t]) => <li key={t} className={x ? "yes" : "no"}>{t}</li>)}</ul>
@@ -99,10 +101,10 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
           ({tx(done.statusTx, "milestone")}, {tx(done.approveTx, "approve")}, {tx(done.releaseTx, "release")}).
         </p>
       )}
-      {!v.released && !v.disputed && !v.titian?.paid && v.refundableAt && Date.now() / 1000 > v.refundableAt && !token && (
+      {!v.released && !v.disputed && !v.titian?.paid && v.refundableAt && now > v.refundableAt && !token && (
         <button type="button" className="btn ghost mt" disabled={!!busy} onClick={connect}>Seller: sign in to reclaim an unpaid escrow</button>
       )}
-      {!v.released && !v.titian?.paid && v.refundableAt && Date.now() / 1000 > v.refundableAt && token && (
+      {!v.released && !v.titian?.paid && v.refundableAt && now > v.refundableAt && token && (
         <button type="button" className="btn ghost mt" disabled={!!busy} onClick={() => step("refund", async () => {
           const r = await fetch("/api/escrow", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "refund", escrow, seller, token }) });
           const j = await r.json();

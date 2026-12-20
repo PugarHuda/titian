@@ -82,7 +82,8 @@ if (cmd === "hash") {
   const ownerKey = readEnv(new URL("../../../.env", import.meta.url)).match(/^RECLAIM_PRIVATE_KEY=(.+)$/m)?.[1].trim() ?? Wallet.createRandom().privateKey;
   // the values the claim states: read from the same page the attestor will fetch
   const page = await fetch(PARAMS.url.replace("{{paymentId}}", txId), { headers: { ...PARAMS.headers, cookie } });
-  const d = ((await page.json()) as { data: Record<string, any> }).data;
+  type Pp = { transactionId: string; status: string; moneyFlowDirection: string; timeCreatedInISO: string; p2pRedirect: { repeatTxn: { email: string } }; amount: { rawAmounts: { gross: { value: string; currencyCode: string } } } };
+  const d = ((await page.json()) as { data: Pp }).data;
   const paramValues = {
     paymentId: d.transactionId,
     payee: d.p2pRedirect.repeatTxn.email,

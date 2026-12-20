@@ -105,10 +105,18 @@ export function Cashout() {
       const q = await call<Quote>({ action: "quote", country, ...(qr.trim() ? { qr: qr.trim() } : {}), ...(amount ? { amount: Number(amount) } : {}) });
       setQuote(q);
       setStep(t("Sending {n} USDC to the Fystack treasury…", { n: q.usdc }));
-      // with XLM: a path payment, the DEX converts and the treasury still receives exactly q.usdc
-      const op = withXlm
-        ? Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "1000", destination: q.to, destAsset: usdc, destAmount: q.usdc })
-        : Operation.payment({ destination: q.to, asset: usdc, amount: q.usdc });
+      // with XLM: a path payment, the DEX converts and the treasury still receives exactly q.usdc.
+      // The DEX's best path right now sets the price; the user pays at most 2% more than it.
+      let op;
+      if (withXlm) {
+        const best = (await h.strictReceivePaths([Asset.native()], usdc, q.usdc).call()).records
+          .sort((x, y) => Number(x.source_amount) - Number(y.source_amount))[0];
+        if (!best) throw new Error(t("The DEX has no XLM to USDC path right now"));
+        const max = (Number(best.source_amount) * 1.02).toFixed(7);
+        setStep(t("Paying about {x} XLM (at most {m}) for {n} USDC…", { x: best.source_amount, m: max, n: q.usdc }));
+        op = Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: max, destination: q.to, destAsset: usdc, destAmount: q.usdc,
+          path: best.path.map((a) => (a.asset_type === "native" ? Asset.native() : new Asset(a.asset_code!, a.asset_issuer!))) });
+      } else op = Operation.payment({ destination: q.to, asset: usdc, amount: q.usdc });
       const pay = new TransactionBuilder(await h.loadAccount(account), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
         .addOperation(op)
         .addMemo(Memo.text(q.memo))
