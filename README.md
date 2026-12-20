@@ -34,7 +34,9 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 7. **A real rail, end to end:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #0 was paid with a real
    2.00 USD sandbox payment (`4TM81495GT504034U`). Reclaim's public attestor proved it, and the contract checked the
    proof and released the USDC in tx
-   [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d).
+   [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d)
+   (on the previous deployment, `CBCGNFGH…`; the current contract's `fulfill` is the same code, and the test
+   `verifies_a_real_paypal_sandbox_payment_proof` replays that claim against it).
    The signed claim is in [`docs/paypal-proof-0.json`](docs/paypal-proof-0.json).
 
 ## The problem
