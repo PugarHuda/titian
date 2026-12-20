@@ -11,7 +11,8 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   if (q.get("asset_code") !== "USDC") return fail("only USDC withdrawals are supported");
   if (q.get("account") && q.get("account") !== auth.sub) return fail("account does not match SEP-10 token");
-  const qrCountry = QR_METHODS[methodOf(q)];
+  const m = methodOf(q);
+  const qrCountry = Object.hasOwn(QR_METHODS, m) ? QR_METHODS[m] : undefined;
   if (qrCountry) {
     // to a PIX / VietQR / QRIS code: the USDC goes to the Fystack treasury, the anchor pays the QR through Gaian
     if (!treasuryReady()) return fail("QR withdrawals are not configured on this deployment", 503);

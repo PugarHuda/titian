@@ -13,7 +13,7 @@ import { useT } from "./Lang";
 type Quote = { to: string; memo: string; usdc: string; fiat: string; fiatCurrency: string; rate?: number; beneficiary?: Record<string, unknown> };
 type Refill = { id?: string; status: string; auto_approved?: boolean; error?: string; last_event?: { event: string; hash?: string } };
 type Done = { memo: string; status: string; via?: string; payment?: string; orderId?: string; usdc?: string; fiat?: string; fiatCurrency?: string; deposit: { status: string }; gaian?: { statusLabel: string }; refill?: Refill; refunded?: string; refund?: string; reason?: string };
-type Treasury = { reserves: { payload: string; signer: string; signature: string }; address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }> };
+type Treasury = { reserves: { payload: string; signer: string; signature: string }; address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }>; gaianKyc?: { markets?: Record<string, string> } };
 
 const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND", ID: "sample QRIS code, 25 000 IDR" } as const;
 const CURRENCY = { BR: "BRL", VN: "VND", ID: "IDR" } as const;
@@ -200,6 +200,7 @@ export function Cashout() {
             </ul>
             <h3 className="mt">{t("Gaian reference rates (per USDC)")}</h3>
             <p className="note">{Object.entries(tr.gaianRates).map(([, r]) => `${r.rate.toLocaleString()} ${r.fiat}`).join(" · ")}</p>
+            {tr.gaianKyc?.markets && <p className="note"><b>{t("Gaian KYC")}</b> ({t("the anchor is Gaian's customer, per market")}): {Object.entries(tr.gaianKyc.markets).map(([c, st]) => `${c} ${st === "APPROVED" ? "✓" : st.toLowerCase()}`).join(" · ")}</p>}
           </>
         )}
       </div>

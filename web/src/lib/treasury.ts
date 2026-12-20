@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
 import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
-import { type Market, call, gaianReady, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
+import { type Market, call, gaianReady, marketsOf, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
 import { kv } from "./http.ts";
 import { submitFresh } from "./ramp.ts";
 import POLICY from "./fystack-policy.json" with { type: "json" };
@@ -203,6 +203,13 @@ export async function cashoutsOf(account: string) {
 }
 
 /** The treasury as anyone can see it: balance, policy, last deposits and refills. */
+/** The anchor is Gaian's customer here (it pays every QR from its own hot account), so the KYC that
+ *  gates a payout is the anchor's, per market. Shown on /cashout so nobody has to take it on trust. */
+export async function gaianKyc() {
+  const userId = await userFor(anchorKeypair().publicKey(), "BR");
+  return { userId, markets: await marketsOf(userId) };
+}
+
 export async function treasuryStatus() {
   const ws = process.env.FYSTACK_WORKSPACE;
   const [assets, txs, policies] = await Promise.all([

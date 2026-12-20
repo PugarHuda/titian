@@ -51,7 +51,9 @@ flowchart TD
 a test wallet reserves a seller's USDC, tries the five attacks below (the contract refuses each and names the
 check), settles with a proof, opens a dispute on a second order, cashes out through SEP-6, and spends USDC on a
 Brazilian PIX QR code through Gaian, twice: once straight from the wallet, once through the anchor's Fystack MPC
-treasury (deposit, Gaian payout, policy-governed refill), linking every transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
+treasury (deposit, Gaian payout, policy-governed refill), linking every transaction. It first asks the anchor to top
+up the EUR float from a demo seller when it runs low, and at the end the test wallet pays its leftover USDC back to the
+seller, so judges running it at the same time do not drain the book. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
 below do the same by hand.
 
 1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
@@ -87,6 +89,31 @@ someone, either the counterparty or a moderator, has to decide whether the bank 
 
 Titian moves that decision into a contract. The contract does not trust a screenshot. It accepts a signed record of
 the transfer, taken straight from the payment provider's own TLS session.
+
+## Who it is for
+
+Three people the live build serves today, each on a rail that millions already use:
+
+| Who | What they do on Titian | The rail |
+|---|---|---|
+| A worker in Europe sending money home | pays a seller in EUR and proves it; the USDC becomes a BRL offer the next local buyer pays straight to the family's Pix key | SEPA in, Pix out |
+| A freelancer paid in USDC | pays a shop's QR code from a Stellar wallet (`/cashout`), no exchange account, no local buyer needed | PIX, VietQR, Indonesian QRIS through Gaian |
+| Anyone with spare USDC and a bank app | sells it to local buyers at the oracle rate plus a premium they choose, with no counterparty risk on their side | any bank a zkTLS provider covers |
+
+Why these rails:
+
+- Sending money abroad still costs about **6.4% of a $200 transfer** on average
+  ([World Bank, Remittance Prices Worldwide](https://remittanceprices.worldbank.org)). Titian's contract fee is
+  0.25%, and a seller's price must stay within 3% of the Reflector oracle rate.
+- **Pix**: 142 million Brazilians, 93% of adults, made a Pix payment in April 2026
+  ([Banco Central do Brasil via Mobile Time](https://www.mobiletime.com.br/noticias/14/05/2026/pix-142-mi-brasileiros/)).
+  **QRIS**: 65.8 million users and 44.9 million merchants by June 2026, 97% of them small businesses
+  ([Bank Indonesia via Antara](https://en.antaranews.com/news/428168/qris-reaches-6577-mln-users-accepted-by-4486-mln-merchants-bi)).
+  A cash-out that ends in one of these QR codes reaches nearly every shop in both countries.
+- People already trade stablecoins peer to peer: Brazil tops Chainalysis' 2026 adoption index, and coverage of the
+  report puts stablecoins at about 96% of domestic P2P activity
+  ([Crypto Briefing](https://cryptobriefing.com/brazil-first-chainalysis-crypto-adoption-index/)). Titian keeps that
+  market and removes its weak point: the moderator who decides whether a transfer happened.
 
 ## How it works
 
@@ -410,7 +437,7 @@ sends Gaian's test identity, and refuses to outside the sandbox, where the user 
 
 ## Fystack + Gaian: cash out to any QR code through the anchor's treasury (sponsored track)
 
-https://titian-six.vercel.app/cashout (75 s recording of one full run, no narration: https://youtu.be/2umRwpUBtz8). Paste a PIX or VietQR code (or leave it empty for Gaian's sandbox code) and
+https://titian-six.vercel.app/cashout (75 s recording of one full run, no narration: https://youtu.be/2umRwpUBtz8). Paste a PIX, VietQR or Indonesian QRIS code (or leave it empty for a sample code) and
 pay it with USDC. No local buyer is needed, and the anchor never holds the user's USDC in a hot key:
 
 ```
@@ -440,21 +467,30 @@ When something goes wrong the user is never left waiting on a person:
 
 - **Refunds:** if Gaian refuses the order, or reports the payout `failed` or `refunded`, the hot account sends the
   USDC straight back to the user (memo `refund tq-…`), and the treasury refills the hot account under the same policy.
+  A sender who has no USDC trustline (paid with XLM, or removed it since) gets the refund as a claimable balance only
+  they can claim, instead of a payment that would bounce.
 - **Float check:** a quote is refused when the hot account cannot cover it, so USDC is never taken in that cannot be
   paid out.
 - **Screening:** a sender whose deposit Fystack's KYT rejects (webhook) is flagged and cannot cash out again until the
   screening is approved.
 - **Any asset in:** a path payment counts. A wallet holding only XLM pays the QR, the DEX converts, and the treasury
-  still receives exactly the USDC.
+  still receives exactly the USDC. The app asks Horizon for the best XLM→USDC path first and caps what the user can
+  spend at 2% above it, so a thin order book cannot take more XLM than the user saw.
+- **Concurrent use:** the anchor key signs SEP-10, SEP-31, refunds and payouts. Two of those at once used to race on
+  its sequence number; every submit now rebuilds on the fresh sequence and re-signs if the ledger says `tx_bad_seq`
+  (classic and Soroban, [`web/src/lib/ramp.ts`](web/src/lib/ramp.ts)), and live CI forces the race on purpose
+  ([`web/scripts/seq-race.ts`](web/scripts/seq-race.ts)).
 
 The same cash-out is a **SEP-6 withdrawal** for any Stellar wallet: `GET /sep6/withdraw?funding_method=QR_BR&dest=<PIX
-code>&dest_extra=<BRL>` (or `QR_VN`) answers with the treasury as `account_id` and the `tq-` memo, and polling
+code>&dest_extra=<BRL>` (or `QR_VN`, `QR_ID` for Indonesian QRIS) answers with the treasury as `account_id` and the `tq-` memo, and polling
 `/sep6/transaction` settles it once the payment is on the ledger (`pending_user_transfer_start` → `pending_anchor` →
 `completed`, or `refunded`). Live CI plays it, paid in XLM.
 
 **Proof of reserves and policy as code.** [`/api/treasury`](https://titian-six.vercel.app/api/treasury) returns a payload
-signed with the anchor's key: the treasury's USDC on the ledger and per Fystack (any indexer lag shown, not hidden),
-and the hot float. The refill policy lives in the repo ([`web/src/lib/fystack-policy.json`](web/src/lib/fystack-policy.json));
+signed with the anchor's key (`titian.reserves.v2`): the assets (the treasury's USDC on the ledger and per Fystack, any
+indexer lag shown, not hidden, and the hot float) and the liabilities (USDC held for sellers in their own Fystack
+vaults, which is theirs, not the anchor's). `/cashout` checks it in the browser: the signer must be the stellar.toml
+`SIGNING_KEY`, the ed25519 signature must hold, and every balance is re-read from Horizon and must match exactly. The refill policy lives in the repo ([`web/src/lib/fystack-policy.json`](web/src/lib/fystack-policy.json));
 [`/api/treasury?check=policy`](https://titian-six.vercel.app/api/treasury?check=policy) runs each rule through Fystack's
 `POST /policies/rules/validate` and checks that the live policy is the active one, and live CI fails if not.
 

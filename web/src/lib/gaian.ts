@@ -23,7 +23,7 @@ export const MARKETS = {
   ID: { currency: "IDR", scheme: "QRIS", sample: SANDBOX_QR.IDR, amount: 25_000, max: 2_000_000 },
 } as const;
 export type Market = keyof typeof MARKETS;
-export const marketOf = (c: unknown): Market => (typeof c === "string" && c in MARKETS ? (c as Market) : "BR");
+export const marketOf = (c: unknown): Market => (typeof c === "string" && Object.hasOwn(MARKETS, c) ? (c as Market) : "BR");
 
 /** Signed call: HMAC-SHA256(secret, key + METHOD + path + query + body + timestamp), base64url
  *  with its padding kept; the body is compact JSON with top-level keys sorted. */
@@ -69,6 +69,11 @@ export async function userFor(account: string, country: string): Promise<string>
 }
 
 type MarketStatus = { status: string; rejectReason?: string };
+/** Gaian's KYC state for one user, per payout market (BR, VN, ID, …): APPROVED, PENDING, REJECTED. */
+export async function marketsOf(userId: string) {
+  const { markets } = await call<{ markets: Record<string, MarketStatus> }>("GET", `/api/v2/users/${userId}/markets`);
+  return Object.fromEntries(Object.entries(markets ?? {}).map(([c, m]) => [c, m.status]));
+}
 export async function waitApproved(userId: string, country: string) {
   for (let n = 0; n < 15; n++) {
     // { markets: { BR: { status }, VN: …, … } }: keyed by country
