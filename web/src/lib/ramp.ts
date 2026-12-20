@@ -6,28 +6,45 @@ import { CONTRACT_ID, HORIZON_URL, PASSPHRASE, RPC_URL } from "./config.ts";
 export type Ramp = contract.Client & Record<string, (args?: any, opts?: any) => Promise<contract.AssembledTransaction<any>>>;
 
 // Every client sends through AssembledTransaction.prototype.send (signAndSend is an instance
-// field, so it cannot be patched; send can). Two fixes live here, in the one place they all pass:
+// field, so it cannot be patched; send can). Fixes that live here, in the one place they all pass:
 // - the SDK resolves even when the transaction FAILED on-chain; callers that only read the hash
 //   would report success, so a failed status throws.
-// - the anchor key is shared by every request, so a transaction built on a sequence number that
-//   another request has since used is refused (txBadSeq): rebuild it on the fresh sequence, sign
-//   it again with the client's own signer, and resend, up to twice.
+// - the anchor key is shared by every request. A transaction built on a sequence number another
+//   request has since used is refused (txBadSeq), or, worse, accepted into the queue and dropped
+//   when the other one lands, after which the SDK waits out the whole time bound (300 s, longer than
+//   a serverless function lives). So on the server a key-signed transaction is rebuilt on the fresh
+//   sequence with a 45 s time bound right before it goes out, and rebuilt again if it is refused or
+//   still not in a ledger when that bound has passed (it can no longer land, so no double send).
+const SEND_TIMEOUT = 45;
 const send = contract.AssembledTransaction.prototype.send;
+type SignFn = (xdr: string, opts: { networkPassphrase: string }) => Promise<{ signedTxXdr: string }>;
+async function resign(t: contract.AssembledTransaction<unknown>, sign: SignFn) {
+  const acct = await new rpc.Server(t.options.rpcUrl).getAccount(t.signed!.source);
+  const b = new TransactionBuilder(acct, { fee: t.signed!.fee, networkPassphrase: PASSPHRASE, sorobanData: t.simulationData.transactionData });
+  opsOf(t.signed!).forEach((op) => b.addOperation(op));
+  t.built = b.setTimeout(SEND_TIMEOUT).build();
+  const { signedTxXdr } = await sign(t.built.toXDR(), { networkPassphrase: PASSPHRASE });
+  t.signed = TransactionBuilder.fromXDR(signedTxXdr, PASSPHRASE) as Transaction;
+}
+// still not in a ledger after its time bound, or turned away because the queue already holds a
+// transaction from this account (TRY_AGAIN_LATER) or this very one (DUPLICATE)
+const retryable = (e: unknown) => /Waited \d+ seconds for transaction to complete|"status": "(TRY_AGAIN_LATER|DUPLICATE)"/.test(String((e as Error)?.message ?? ""));
 contract.AssembledTransaction.prototype.send = async function (this: contract.AssembledTransaction<unknown>, watcher?: Parameters<typeof send>[0]) {
+  const sign = this.options.signTransaction;
+  // a browser wallet would ask its user again for every rebuild: only server keys are re-signed
+  const canResign = typeof window === "undefined" && typeof sign === "function" && !!this.signed;
+  if (canResign) {
+    this.options = { ...this.options, timeoutInSeconds: SEND_TIMEOUT };
+    await resign(this, sign as SignFn);
+  }
   for (let n = 0; ; n++) {
     let sent: Awaited<ReturnType<typeof send>>;
     try {
       sent = await send.call(this, watcher);
     } catch (e) {
-      const sign = this.options.signTransaction;
-      if (n >= 2 || typeof sign !== "function" || !badSeq(e) || !this.signed) throw e;
-      await new Promise((r) => setTimeout(r, 300 + Math.random() * 700));
-      const acct = await new rpc.Server(this.options.rpcUrl).getAccount(this.signed.source);
-      const b = new TransactionBuilder(acct, { fee: this.signed.fee, networkPassphrase: PASSPHRASE, sorobanData: this.simulationData.transactionData });
-      opsOf(this.signed).forEach((op) => b.addOperation(op));
-      this.built = b.setTimeout(this.options.timeoutInSeconds ?? 300).build();
-      const { signedTxXdr } = await sign(this.built.toXDR(), { networkPassphrase: PASSPHRASE });
-      this.signed = TransactionBuilder.fromXDR(signedTxXdr, PASSPHRASE) as Transaction;
+      if (n >= 4 || !canResign || !(badSeq(e) || retryable(e))) throw e;
+      await new Promise((r) => setTimeout(r, (500 + Math.random() * 1500) * (n + 1)));
+      await resign(this, sign as SignFn);
       continue;
     }
     if (sent.getTransactionResponse?.status === "FAILED") throw new Error("the transaction failed on-chain: please try again");

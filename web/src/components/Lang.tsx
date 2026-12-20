@@ -10,6 +10,7 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "The passkey is the only key: keep it in a synced passkey manager (iCloud Keychain, Google Password Manager), or the account is lost with the device.": "Passkey adalah satu-satunya kunci: simpan di pengelola passkey yang tersinkron (iCloud Keychain, Google Password Manager), kalau tidak akunnya hilang bersama perangkat.",
     "Waiting for the payment from your phone wallet…": "Menunggu pembayaran dari wallet di HP…",
     "No payment arrived within 4 minutes: quote again": "Tidak ada pembayaran dalam 4 menit: minta quote lagi",
     "Pay from the same account in a phone wallet (SEP-7 QR)": "Bayar dari akun yang sama di wallet HP (QR SEP-7)",
@@ -137,6 +138,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "The passkey is the only key: keep it in a synced passkey manager (iCloud Keychain, Google Password Manager), or the account is lost with the device.": "A passkey é a única chave: guarde-a num gerenciador sincronizado (iCloud Keychain, Gerenciador de Senhas do Google), ou a conta se perde com o aparelho.",
     "Waiting for the payment from your phone wallet…": "Aguardando o pagamento da carteira no celular…",
     "No payment arrived within 4 minutes: quote again": "Nenhum pagamento em 4 minutos: cote de novo",
     "Pay from the same account in a phone wallet (SEP-7 QR)": "Pagar com a mesma conta numa carteira de celular (QR SEP-7)",

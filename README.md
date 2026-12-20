@@ -97,7 +97,7 @@ Three people the live build serves today, each on a rail that millions already u
 | Who | What they do on Titian | The rail |
 |---|---|---|
 | A worker in Europe sending money home | pays a seller in EUR and proves it; the USDC becomes a BRL offer the next local buyer pays straight to the family's Pix key | SEPA in, Pix out |
-| A freelancer paid in USDC | pays a shop's QR code from a Stellar wallet (`/cashout`), no exchange account, no local buyer needed | PIX, VietQR, Indonesian QRIS through Gaian |
+| A freelancer paid in USDC | pays a shop's QR code from a Stellar wallet (`/cashout`), no exchange account, no local buyer needed | PIX, VietQR, Indonesian QRIS, Philippine QR Ph, Thai PromptPay through Gaian |
 | Anyone with spare USDC and a bank app | sells it to local buyers at the oracle rate plus a premium they choose, with no counterparty risk on their side | any bank a zkTLS provider covers |
 
 Why these rails:
@@ -272,8 +272,13 @@ this way and holds 0 XLM.
 
 - **Pay QR codes.** The pay screen shows a SEPA QR (EPC069-12) for EUR and a Pix *copia e cola* code (EMV, CRC16)
   for BRL, with the amount filled in, so a buyer scans instead of typing an IBAN.
-- **Seller record.** Every offer shows the seller's sales, average release time and disputes lost, all from the
-  contract.
+- **Seller record.** Every offer shows the seller's sales, completion rate (sales over sales plus disputes lost, as
+  P2P desks show it), average release time and disputes lost, all from the contract. The anchor's own testnet seller,
+  topped up for judge mode, is labelled "demo liquidity".
+- **Reversed transfers (like Brazil's Pix MED).** A bank transfer can be clawed back after the USDC was released.
+  Within 72 hours of the release, the seller of that order can report it on `/disputes`; the report is checked
+  against the contract's events (that order, that seller, released), is public at `/api/med?buyer=G…`, and keeps the
+  buyer from reserving through this anchor for 30 days. No money moves: it is a record and a gate, not a chargeback.
 - **Notifications.** `/sell` raises a browser notification when an order arrives, and `/api/feed?seller=G…` is an
   Atom feed of open orders that works with any feed reader, IFTTT or Zapier.
 - **Receipts.** `/receipts` lists every release, panel vote and slashed bond from the last week, read straight from
@@ -437,7 +442,7 @@ sends Gaian's test identity, and refuses to outside the sandbox, where the user 
 
 ## Fystack + Gaian: cash out to any QR code through the anchor's treasury (sponsored track)
 
-https://titian-six.vercel.app/cashout (75 s recording of one full run, no narration: https://youtu.be/2umRwpUBtz8). Paste a PIX, VietQR or Indonesian QRIS code (or leave it empty for a sample code) and
+https://titian-six.vercel.app/cashout (75 s recording of one full run, no narration: https://youtu.be/2umRwpUBtz8). Paste a PIX, VietQR, Indonesian QRIS, Philippine QR Ph or Thai PromptPay code (or leave it empty for a sample code) and
 pay it with USDC. No local buyer is needed, and the anchor never holds the user's USDC in a hot key:
 
 ```
@@ -474,15 +479,22 @@ When something goes wrong the user is never left waiting on a person:
 - **Screening:** a sender whose deposit Fystack's KYT rejects (webhook) is flagged and cannot cash out again until the
   screening is approved.
 - **Any asset in:** a path payment counts. A wallet holding only XLM pays the QR, the DEX converts, and the treasury
-  still receives exactly the USDC. The app asks Horizon for the best XLM→USDC path first and caps what the user can
-  spend at 2% above it, so a thin order book cannot take more XLM than the user saw.
+  still receives exactly the USDC. The app asks Horizon for the best XLM→USDC path, then checks it against Reflector's
+  CEX/DEX XLM price ([`/api/fair?c=XLM`](https://titian-six.vercel.app/api/fair?c=XLM)): the user pays at most 2% over
+  the best path and 3% over the oracle, and nothing at all if the book is more than 3% worse than the oracle. The DEX
+  cannot vouch for its own price; the oracle can.
+- **Pay from a phone:** a SEP-7 `web+stellar:pay` link and QR for the quote. Any wallet holding the signed-in account
+  pays it, and the anchor finds the memo on the ledger (live CI pays the QRIS run from the parsed link).
+- **Settles without the browser:** Fystack's `deposit.confirmed` webhook settles the cash-out itself, so closing the
+  tab after paying is fine; the wallet's own settle call and the webhook can arrive together and get the same result.
+- **Rate limits per person:** six cash-outs an hour per SEP-10 account, thirty per address.
 - **Concurrent use:** the anchor key signs SEP-10, SEP-31, refunds and payouts. Two of those at once used to race on
   its sequence number; every submit now rebuilds on the fresh sequence and re-signs if the ledger says `tx_bad_seq`
   (classic and Soroban, [`web/src/lib/ramp.ts`](web/src/lib/ramp.ts)), and live CI forces the race on purpose
   ([`web/scripts/seq-race.ts`](web/scripts/seq-race.ts)).
 
 The same cash-out is a **SEP-6 withdrawal** for any Stellar wallet: `GET /sep6/withdraw?funding_method=QR_BR&dest=<PIX
-code>&dest_extra=<BRL>` (or `QR_VN`, `QR_ID` for Indonesian QRIS) answers with the treasury as `account_id` and the `tq-` memo, and polling
+code>&dest_extra=<BRL>` (or `QR_VN`, `QR_ID` for Indonesian QRIS, `QR_PH`, `QR_TH`) answers with the treasury as `account_id` and the `tq-` memo, and polling
 `/sep6/transaction` settles it once the payment is on the ledger (`pending_user_transfer_start` → `pending_anchor` →
 `completed`, or `refunded`). Live CI plays it, paid in XLM.
 
@@ -497,7 +509,10 @@ vaults, which is theirs, not the anchor's). `/cashout` checks it in the browser:
 **Seller vaults.** On `/sell`, a seller can open a Fystack MPC wallet of their own (created through the API, its USDC
 trustline MPC-signed) to keep USDC between sales outside a hot key. A withdrawal can only go back to the seller's own
 account, which the server fixes, and waits for the approval group ([`web/src/lib/vault.ts`](web/src/lib/vault.ts),
-journey [`web/scripts/vault-wallet.ts`](web/scripts/vault-wallet.ts)).
+journey [`web/scripts/vault-wallet.ts`](web/scripts/vault-wallet.ts)). The page follows the withdrawal's Fystack status
+until the USDC lands, then hands the seller straight to listing it. To be plain about custody: the vault is an MPC
+wallet in the anchor's Fystack workspace, so the anchor's approval group, not the seller, signs its withdrawals. It is
+custody by the anchor with a policy around it, which is why the reserves list it as a liability, not as the anchor's.
 
 The anchor's hot account is saved in the workspace's Fystack address book ("Titian anchor hot account"), so the one
 address the policy lets the anchor key refill without approval is also the named, trusted recipient in the dashboard.
@@ -718,6 +733,14 @@ Notes for the next team building on Soroban:
 - **Fystack features that live only in its dashboard.** Alerts (Telegram), extra cosigners and automations have no
   API; gas sponsorship covers EVM, Solana and TRON, not Stellar; a sweep can only be set when a wallet is created.
   The workspace owner turns these on in the dashboard; nothing in Titian has to change.
+
+- **Reclaim's public Revolut provider (the one ZKP2P-style ramps use).** It proves only `amount`, `currency` and
+  `code`: no recipient, no payment id, no time. Titian's contract refuses a claim without those three, because they are
+  what stop "pay someone else", "replay an old transfer" and "reuse another order's proof". A Revolut rail needs a
+  provider that reveals them; the buyer deposit ZKP2P uses is already in v1.4 (`set_buyer_deposit`).
+- **MoneyGram Access as a cash-pickup fallback.** MoneyGram allowlists each wallet's home domain (SEP-10
+  `client_domain`) after an onboarding form, so it cannot be switched on from code; until then the buy page points to
+  the Stellar anchor directory.
 
 ### Next
 

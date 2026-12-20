@@ -1,4 +1,5 @@
 import { anchorKeypair } from "@/lib/anchor";
+import { demoSellerKey } from "@/lib/escrow";
 import { RAILS } from "@/lib/config";
 import { json } from "@/lib/http";
 import { connection } from "next/server";
@@ -57,6 +58,8 @@ export async function GET(req: Request) {
       // average minutes from reservation to release, and disputes the panel ruled against them
       avgMin: reps[o.seller]?.fills ? Math.round(Number(reps[o.seller].secs) / reps[o.seller].fills / 60) : null,
       lost: reps[o.seller]?.lost ?? 0,
+      // the anchor's own testnet seller, topped up for judge mode: not a market maker
+      demo: o.seller === demoSellerKey(),
     })),
   });
 }

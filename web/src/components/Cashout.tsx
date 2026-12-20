@@ -96,7 +96,7 @@ export function Cashout() {
           .setTimeout(120).build();
         await h.submitTransaction(TransactionBuilder.fromXDR(await sign(setup.toXDR()), PASSPHRASE));
       }
-      if (mode === "passkey") setMsg(t("Passkey wallet {a}: the same passkey always opens this account", { a: `${account.slice(0, 6)}…${account.slice(-4)}` }));
+      if (mode === "passkey") setMsg(`${t("Passkey wallet {a}: the same passkey always opens this account", { a: `${account.slice(0, 6)}…${account.slice(-4)}` })} ${t("The passkey is the only key: keep it in a synced passkey manager (iCloud Keychain, Google Password Manager), or the account is lost with the device.")}`);
       setStep(t("Signing in with SEP-10…"));
       const jwt = await signIn(account, sign);
       const call = async <T,>(body: unknown): Promise<T> => {

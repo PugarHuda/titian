@@ -13,7 +13,7 @@ import { useNow } from "@/lib/useNow";
 
 type OfferRow = {
   id: number; seller: string; currency: string; price: number; fair: number; provider: string; rail: string; available: number;
-  fills: number; volume: number; min: number; max: number; avgMin: number | null; lost: number; premiumBps: number | null; expires: number;
+  fills: number; volume: number; min: number; max: number; avgMin: number | null; lost: number; premiumBps: number | null; expires: number; demo?: boolean;
 };
 type Intent = {
   intentId: number; fiatDue: string; currency: string; payee: string; provider: string; rail: string;
@@ -358,6 +358,7 @@ export function BuyFlow({
                     <span>
                       <span className="name">{o.price.toFixed(4)} {o.currency}</span>
                       {/* ponytail: tiers from the on-chain record only (sales, disputes lost, volume) */}
+                      {o.demo && <span className="badge" title="The anchor's own testnet seller, topped up automatically for judge mode">demo liquidity</span>}
                       {!o.lost && o.fills >= 20 && o.volume >= 1000 && <span className="badge gold" title="20+ sales, 1,000+ USDC sold, no dispute lost">trusted</span>}
                       {!o.lost && o.fills >= 5 && !(o.fills >= 20 && o.volume >= 1000) && <span className="badge" title="5+ sales on-chain and no dispute lost">reliable</span>}
                       <br />

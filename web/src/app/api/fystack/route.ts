@@ -1,7 +1,12 @@
 // Fystack webhooks (deposit.confirmed, withdrawal.*), verified with the workspace's Ed25519 key
 // before anything is recorded. A confirmed treasury deposit lets a cash-out settle at once.
+import { after } from "next/server";
+import { HORIZON_URL } from "@/lib/config";
 import { fy, webhookValid } from "@/lib/fystack";
+import { settleCashout } from "@/lib/treasury";
 import { fail, json, kv } from "@/lib/http";
+
+export const maxDuration = 120;
 
 let pub = "";
 export async function POST(req: Request) {
@@ -25,5 +30,14 @@ export async function POST(req: Request) {
     if (p.kyt_status === "approved" || e.event?.endsWith("approved")) cmds.push(["DEL", `titian:kyt:flag:${p.from_address}`]);
   }
   await kv(cmds);
+  // a confirmed deposit into the treasury settles its cash-out right away, whether or not the
+  // wallet that paid is still open (the tq- memo on the ledger names the cash-out)
+  if (e.event === "deposit.confirmed" && p.tx_hash && p.wallet_id === process.env.FYSTACK_TREASURY) {
+    const hash = p.tx_hash;
+    after(async () => {
+      const tx = await fetch(`${HORIZON_URL}/transactions/${hash}`).then((r) => r.json()).catch(() => null);
+      if (typeof tx?.memo === "string" && /^tq-[0-9a-f]{12}$/.test(tx.memo)) await settleCashout(tx.memo, hash).catch(() => {});
+    });
+  }
   return json({ ok: true });
 }

@@ -31,3 +31,10 @@ await bump();
 const r = await submitFresh(kp, pay);
 assert.ok(r.successful);
 console.log("classic: resequenced and landed", r.hash);
+
+// five Soroban sends from the one key at once: the queue holds one transaction per account, so
+// the others are turned away (TRY_AGAIN_LATER / DUPLICATE) and must be resequenced until all land
+const c5 = await keyClient(kp.secret());
+const all = await Promise.all([0, 1, 2, 3, 4].map(async () => (await (await c5.config()).signAndSend({ force: true })).getTransactionResponse?.status));
+assert.deepEqual(all, ["SUCCESS", "SUCCESS", "SUCCESS", "SUCCESS", "SUCCESS"]);
+console.log("five at once: all landed");

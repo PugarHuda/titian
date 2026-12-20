@@ -108,7 +108,15 @@ export async function settleCashout(memo: string, hash: string) {
   if (typeof raw !== "string") throw new Error("unknown or expired cash-out: quote again");
   const p = JSON.parse(raw) as Pending;
   const lock = await kv([["SET", `${key(memo)}:lock`, "1", "NX", "EX", "300"]]);
-  if (lock && lock[0] !== "OK") throw new Error("this cash-out is already being settled");
+  if (lock && lock[0] !== "OK") {
+    // settling already (the Fystack webhook and the wallet's own call can arrive together): wait for it
+    for (let n = 0; n < 45; n++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const d = (await kv([["GET", `${key(memo)}:done`]]))?.[0];
+      if (typeof d === "string") return JSON.parse(d);
+    }
+    throw new Error("this cash-out is still being settled: check it again in a minute");
+  }
   try {
     return await payOut(p, memo, hash);
   } finally {
@@ -129,20 +137,28 @@ async function refillHot(amount: string, tag: string, note: string): Promise<Ref
   }
 }
 
+type Bal = { asset_type: string; asset_code?: string; asset_issuer?: string };
+/** Whether an account's balances include a trustline to this USDC (any other "USDC" does not count). */
+export const holdsUsdc = (balances?: Bal[]) => !!balances?.some((b) => b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER);
+/** A refund the account can always take: a payment, or a claimable balance only it can claim. */
+export const refundOp = (account: string, amount: string, canTake: boolean) => {
+  const usdc = new Asset("USDC", USDC_ISSUER);
+  return canTake
+    ? Operation.payment({ destination: account, asset: usdc, amount })
+    : Operation.createClaimableBalance({ asset: usdc, amount, claimants: [new Claimant(account, Claimant.predicateUnconditional())] });
+};
+
 /** A cash-out that cannot be paid out is refunded at once from the hot account (the user does not
  *  wait for anyone), and the treasury then refills the hot account under the same policy. */
 async function refund(p: Pending, memo: string, amount: string, why: string) {
   const kp = anchorKeypair();
   const h = new Horizon.Server(HORIZON_URL);
-  const usdc = new Asset("USDC", USDC_ISSUER);
   // a sender who has dropped the USDC trustline since (or paid with XLM and never had one) cannot
   // take a payment: the refund becomes a claimable balance only they can claim, whenever they add it back
   const user = await h.loadAccount(p.account).catch(() => null);
-  const canTake = user?.balances.some((b) => "asset_code" in b && b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER);
+  const canTake = holdsUsdc(user?.balances);
   const tx = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
-    .addOperation(canTake
-      ? Operation.payment({ destination: p.account, asset: usdc, amount })
-      : Operation.createClaimableBalance({ asset: usdc, amount, claimants: [new Claimant(p.account, Claimant.predicateUnconditional())] }))
+    .addOperation(refundOp(p.account, amount, !!canTake))
     .addMemo(Memo.text(`refund ${memo}`.slice(0, 28)))
     .setTimeout(60).build();
   tx.sign(kp);

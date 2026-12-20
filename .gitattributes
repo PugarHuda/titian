@@ -1,0 +1,5 @@
+# the repository stores LF; keep working copies LF too (no CRLF churn on Windows)
+* text=auto eol=lf
+*.png binary
+*.mp4 binary
+*.wasm binary
