@@ -1,4 +1,4 @@
-import { Keypair, contract } from "@stellar/stellar-sdk";
+import { Keypair, contract, rpc } from "@stellar/stellar-sdk";
 import { CONTRACT_ID, PASSPHRASE, RPC_URL } from "./config.ts";
 
 // The contract spec is read from the chain, so these clients always match the deployed wasm.
@@ -13,6 +13,20 @@ contract.AssembledTransaction.prototype.signAndSend = async function (this: cont
   const sent = await signAndSend.apply(this, a);
   if (sent.getTransactionResponse?.status === "FAILED") throw new Error("the transaction failed on-chain: please try again");
   return sent;
+};
+
+// The public testnet RPC sheds load with -32004 "preflight queue full; retry later". Every
+// client simulates through this one method, so the retry lives here: three tries, 0.4 s then 1.2 s.
+const simulate = rpc.Server.prototype.simulateTransaction;
+rpc.Server.prototype.simulateTransaction = async function (this: rpc.Server, ...a: Parameters<typeof simulate>) {
+  for (let n = 0; ; n++) {
+    try {
+      return await simulate.apply(this, a);
+    } catch (e) {
+      if (n >= 2 || !/queue full|-32004/.test(String((e as { message?: string })?.message ?? JSON.stringify(e)))) throw e;
+      await new Promise((r) => setTimeout(r, 400 * 3 ** n));
+    }
+  }
 };
 
 /** Read-only client (simulation only). */
