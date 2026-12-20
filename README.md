@@ -376,9 +376,10 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   - SEP-31 callbacks and SEP-6: both need a process that runs on its own or stored state, which this anchor avoids.
     Sending anchors poll `GET /sep31/transactions/:id`, which is what moves a payout forward.
   - Web push for sellers: needs stored subscriptions. Instead, every new order is pushed to the seller's
-    [ntfy](https://ntfy.sh) topic (`titian-<end of their address>`, shown on `/sell`), so the free ntfy phone app
+    [ntfy](https://ntfy.sh) topic, so the free ntfy phone app
     rings with no account and no stored state. Sellers also get browser notifications while `/sell` is open, and an
-    Atom feed.
+    Atom feed. The topic is a MAC of the seller's account under the anchor's key, so it cannot be guessed from the
+    public address; `/sell` shows it only after a SEP-10 sign-in as that account (`/api/ntfy`).
 - **Languages.** English by default. Navigation, the landing page and the buy flow switch to Bahasa Indonesia or
   Portuguese (Brazil).
 

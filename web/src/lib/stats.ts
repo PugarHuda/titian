@@ -41,7 +41,12 @@ export async function stats() {
   const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes + escrow.insurance + escrow.appeals;
 
   const t = (await c.totals()).result;
+  // the public attestor the PayPal rail is pinned to: up means a buyer can make a proof right now
+  const t0 = Date.now();
+  const attestorUp = await fetch("https://attestor.reclaimprotocol.org:444/browser-rpc", { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+  const attestor = { up: attestorUp, ms: Date.now() - t0 };
   return {
+    attestor,
     allTime: { orders: Number(t.orders), settled: Number(t.settled), volume: n(t.volume), disputes: Number(t.disputes) },
     week: {
       orders: signaled.size,

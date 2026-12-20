@@ -18,6 +18,9 @@ const macKey = () => secretFor("MAC");
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 const hmac = (data: string) => createHmac("sha256", macKey()).update(data).digest();
 
+/** ntfy.sh topic for a seller's order alerts: unguessable without the MAC key. */
+export const ntfyTopic = (seller: string) => `titian-${hmac(`ntfy:${seller}`).toString("hex").slice(0, 24)}`;
+
 // ---- JWT (HS256) ----
 export function signJwt(claims: Record<string, unknown>, ttlSec: number, iss: string): string {
   const now = Math.floor(Date.now() / 1000);

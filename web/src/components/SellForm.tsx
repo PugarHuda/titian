@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
-import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER, ntfyTopic } from "@/lib/config";
+import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
-import { connectWallet, signWith } from "@/lib/wallet";
+import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { SellerEscrow } from "./SellerEscrow";
 import { ReceiptHash } from "./ReceiptHash";
 
@@ -32,6 +32,18 @@ export function SellForm() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   const [mine, setMine] = useState<Mine[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [topic, setTopic] = useState("");
+  // the topic is a MAC of the account, given only after a SEP-10 sign-in as that account
+  async function getTopic() {
+    try {
+      const token = await signIn(addr, async (xdr) => (await signWith(addr, xdr)).signedTxXdr);
+      const r = await fetch("/api/ntfy", { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+      if (!r.topic) throw new Error(r.error ?? "no topic");
+      setTopic(r.topic);
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    }
+  }
   const [now, setNow] = useState(0);
   const [minOrder, setMinOrder] = useState("1");
   const [maxOrder, setMaxOrder] = useState("");
@@ -304,8 +316,12 @@ export function SellForm() {
             {notify ? "Checking every 20 seconds; a notification appears for each new order." : (
               <button type="button" className="linkish" style={{ marginTop: 0 }} onClick={enableNotify}>Notify me of new orders in this browser</button>
             )}{" "}
-            On your phone, subscribe to <code>{ntfyTopic(addr)}</code> in the free <a href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app
-            (<a href={`https://ntfy.sh/${ntfyTopic(addr)}`} target="_blank" rel="noreferrer">open</a>). Or follow <a href={`/api/feed?seller=${addr}`} target="_blank" rel="noreferrer">your order feed</a> in a feed reader, or pipe it to Telegram or email with IFTTT or Zapier.
+            {topic ? (
+              <>On your phone, subscribe to <code>{topic}</code> in the free <a href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app
+              (<a href={`https://ntfy.sh/${topic}`} target="_blank" rel="noreferrer">open</a>). Keep it private: anyone with it can read your alerts.</>
+            ) : (
+              <button type="button" className="linkish" style={{ marginTop: 0 }} onClick={getTopic}>Get phone alerts (sign in with your wallet)</button>
+            )} Or follow <a href={`/api/feed?seller=${addr}`} target="_blank" rel="noreferrer">your order feed</a> in a feed reader, or pipe it to Telegram or email with IFTTT or Zapier.
           </p>
           {orders.map((o) => (
             <div key={o.intentId} className="order">

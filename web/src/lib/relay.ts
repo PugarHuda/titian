@@ -1,7 +1,7 @@
 // Server-side relayer: the anchor key pays fees and is the `caller` of intents it opens.
 import { Horizon } from "@stellar/stellar-sdk";
-import { anchorKeypair } from "./anchor.ts";
-import { HORIZON_URL, RAILS, fmtFiat, ntfyTopic } from "./config.ts";
+import { anchorKeypair, ntfyTopic } from "./anchor.ts";
+import { HORIZON_URL, RAILS, fmtFiat } from "./config.ts";
 import type { ProofArg } from "./demoAttest.ts";
 import { keyClient, readClient } from "./ramp.ts";
 import { openPayee } from "./seal.ts";

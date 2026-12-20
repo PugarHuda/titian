@@ -27,6 +27,11 @@ export default async function Stats() {
       </div>
 
       <p className="note">
+        Reclaim&apos;s public attestor (the PayPal rail&apos;s signer, 0x2448…9072):{" "}
+        <b className={s.attestor.up ? "okmsg" : "err"}>{s.attestor.up ? `reachable, ${s.attestor.ms} ms` : "not reachable right now"}</b>.
+        If it is down, proofs wait and orders expire back to the seller; no USDC moves without a valid signature.
+      </p>
+      <p className="note">
         Since this contract was deployed: {s.allTime.settled} of {s.allTime.orders} orders settled, {f(s.allTime.volume)} USDC released,
         {" "}{s.allTime.disputes} disputes. These counters live in the contract (<code>totals</code>), so they do not depend on how
         much history the RPC keeps.
