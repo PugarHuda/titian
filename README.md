@@ -231,6 +231,14 @@ deposit-only by design (see below). Getting there took four fixes:
 - Transactions carry `to`.
 - `/sep24/transactions` returns history.
 
+On SEP-12, 31 and 38 (`--seps 12 31 38` with a `--sep-config`), the TOML, auth and customer tests pass, and SEP-12
+customers are told apart by memo. The suite's remaining tests assume a different anchor:
+- SEP-12 expects KYC collection (a new customer must be `NEEDS_INFO`). Titian needs no KYC below its on-chain buyer
+  limits.
+- SEP-38 prices selling the Stellar asset for fiat, with a non-zero fee. Titian quotes the deposit direction, fiat
+  for USDC.
+- The SEP-31 tests depend on those two.
+
 The anchor works without a database in these ways:
 
 - SEP-24 transaction ids are HMAC-tagged, so the server can check them without storing them.
@@ -358,8 +366,10 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   - Appeals: a ruling pays out immediately. An appeal round would need the funds held after the first ruling.
   - SEP-31 callbacks and SEP-6: both need a process that runs on its own or stored state, which this anchor avoids.
     Sending anchors poll `GET /sep31/transactions/:id`, which is what moves a payout forward.
-  - Web push for sellers: needs stored subscriptions. Sellers get browser notifications while `/sell` is open, and the
-    Atom feed otherwise.
+  - Web push for sellers: needs stored subscriptions. Instead, every new order is pushed to the seller's
+    [ntfy](https://ntfy.sh) topic (`titian-<end of their address>`, shown on `/sell`), so the free ntfy phone app
+    rings with no account and no stored state. Sellers also get browser notifications while `/sell` is open, and an
+    Atom feed.
 - **Languages.** English by default. Navigation, the landing page and the buy flow switch to Bahasa Indonesia or
   Portuguese (Brazil).
 

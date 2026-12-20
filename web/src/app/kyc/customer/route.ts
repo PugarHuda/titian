@@ -22,7 +22,9 @@ export async function GET(req: Request) {
       fields: { bank_account_number: { type: "string", description: `The receiver's ${CORRIDORS[cur]}, exactly as their bank shows it` } },
     });
   }
-  return json({ id: t.sub, status: "ACCEPTED", fields: {}, message: "No KYC needed: purchases are capped on-chain per account" });
+  // a shared (custodial) account tells its customers apart by memo, as SEP-12 asks
+  const self = id && (id === t.sub || id.startsWith(`${t.sub}:`)) ? id : customerId(t.sub, q.get("memo"));
+  return json({ id: self, status: "ACCEPTED", fields: {}, message: "No KYC needed: purchases are capped on-chain per account" });
 }
 
 export async function PUT(req: Request) {
@@ -35,8 +37,10 @@ export async function PUT(req: Request) {
     if (account.length < 3 || account.length > 120) return fail("bank_account_number is required for a receiver");
     return json({ id: receiverId(cur, account) }, 202);
   }
-  return json({ id: t.sub }, 202);
+  return json({ id: customerId(t.sub, b.memo) }, 202);
 }
+
+const customerId = (account: string, memo?: string | null) => (memo ? `${account}:${String(memo).slice(0, 64)}` : account);
 
 export async function DELETE(req: Request) {
   if (!auth(req)) return fail("SEP-12 needs a SEP-10 token", 403);

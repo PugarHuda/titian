@@ -1,7 +1,7 @@
 // Server-side relayer: the anchor key pays fees and is the `caller` of intents it opens.
 import { Horizon } from "@stellar/stellar-sdk";
 import { anchorKeypair } from "./anchor.ts";
-import { HORIZON_URL, RAILS, fmtFiat } from "./config.ts";
+import { HORIZON_URL, RAILS, fmtFiat, ntfyTopic } from "./config.ts";
 import type { ProofArg } from "./demoAttest.ts";
 import { keyClient, readClient } from "./ramp.ts";
 import { openPayee } from "./seal.ts";
@@ -28,7 +28,19 @@ export async function reserve(recipient: string, offerId: number, amount: bigint
   const c = await keyClient(process.env.ANCHOR_SECRET!);
   const tx = await c.signal_intent({ caller: anchorKeypair().publicKey(), recipient, offer_id: BigInt(offerId), amount, sep24_ref: ref, onward });
   const sent = await tx.signAndSend();
-  return { intentId: Number(sent.result), hash: sent.sendTransactionResponse?.hash };
+  const intentId = Number(sent.result);
+  await pingSeller(offerId, intentId).catch(() => {}); // best effort: the order stands either way
+  return { intentId, hash: sent.sendTransactionResponse?.hash };
+}
+
+async function pingSeller(offerId: number, intentId: number) {
+  const v = await intentView(intentId);
+  await fetch(`https://ntfy.sh/${ntfyTopic(v.seller)}`, {
+    method: "POST",
+    headers: { Title: `Titian order #${intentId}`, Tags: "moneybag", Click: `${process.env.NEXT_PUBLIC_SITE_URL ?? "https://titian-six.vercel.app"}/sell` },
+    body: `Expect ${v.fiatDue} ${v.currency} for ${Number(v.amount) / 1e7} USDC (offer #${offerId})`,
+    signal: AbortSignal.timeout(3000),
+  });
 }
 
 /** Full intent details for the server. `payee` is the seller's opened account: only hand it

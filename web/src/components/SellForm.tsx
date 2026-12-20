@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
-import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/config";
+import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER, ntfyTopic } from "@/lib/config";
 import { walletClient } from "@/lib/ramp";
 import { connectWallet, signWith } from "@/lib/wallet";
 import { SellerEscrow } from "./SellerEscrow";
@@ -304,7 +304,8 @@ export function SellForm() {
             {notify ? "Checking every 20 seconds; a notification appears for each new order." : (
               <button type="button" className="linkish" style={{ marginTop: 0 }} onClick={enableNotify}>Notify me of new orders in this browser</button>
             )}{" "}
-            Or follow <a href={`/api/feed?seller=${addr}`} target="_blank" rel="noreferrer">your order feed</a> in a feed reader, or pipe it to Telegram or email with IFTTT or Zapier.
+            On your phone, subscribe to <code>{ntfyTopic(addr)}</code> in the free <a href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app
+            (<a href={`https://ntfy.sh/${ntfyTopic(addr)}`} target="_blank" rel="noreferrer">open</a>). Or follow <a href={`/api/feed?seller=${addr}`} target="_blank" rel="noreferrer">your order feed</a> in a feed reader, or pipe it to Telegram or email with IFTTT or Zapier.
           </p>
           {orders.map((o) => (
             <div key={o.intentId} className="order">

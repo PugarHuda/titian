@@ -20,6 +20,9 @@ export const RAILS: Record<string, { label: string; decimals: number; hint: stri
   revolut: { label: "Revolut", decimals: 2, hint: "Proven with Reclaim zkTLS from your Revolut session" },
 };
 
+/** ntfy.sh topic for a seller's order alerts. Orders are public on-chain, so it needs no secret. */
+export const ntfyTopic = (seller: string) => `titian-${seller.slice(-16).toLowerCase()}`;
+
 // SEP amounts: exact to the stroop, no grouping separators, trailing zeros dropped
 export const fmtUsdc = (v: bigint | number) => (Number(v) / 1e7).toFixed(7).replace(/\.?0+$/, "");
 export const fmtFiat = (minor: bigint | number, decimals = 2) => (Number(minor) / 10 ** decimals).toFixed(decimals);
