@@ -155,7 +155,7 @@ export function Disputes() {
           </li>
           <li>
             Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.
-            If the bond is short, the insurance pool (20% of fees) pays the rest, by rule: no one decides it.
+            If the bond is short, the insurance pool (20% of fees) pays the rest, up to what that seller's own sales paid into it, by rule: no one decides it.
           </li>
           <li>
             Orders of 100 USDC or more wait 24 hours after a ruling. The losing side can appeal once by posting 5% of the order: a new

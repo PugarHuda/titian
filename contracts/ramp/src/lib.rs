@@ -403,6 +403,8 @@ enum Key {
     /// The first round's panel and votes, once an order is appealed.
     FirstPanel(u64),
     FirstVotes(u64),
+    /// Insurance a seller's own sales paid in, and so the most it can pay their buyers.
+    Covered(Address),
 }
 
 #[contractevent]
@@ -789,6 +791,8 @@ fn execute(env: &Env, intent_id: u64, i: &Intent, to_buyer: bool) {
         if let Some(by) = r.appellant {
             if r.to_buyer != to_buyer { t.transfer(&me, &by, &r.appeal_bond) } else { pool += r.appeal_bond }
         }
+        // settled here: close() must not refund the bond a second time
+        env.storage().persistent().remove(&Key::Ruling(intent_id));
     }
     if !to_buyer {
         env.storage().instance().set(&Key::Insurance, &pool);
@@ -797,7 +801,12 @@ fn execute(env: &Env, intent_id: u64, i: &Intent, to_buyer: bool) {
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
     let owed = i.amount * SLASH_BPS / 10_000;
     let slash = o.bond.min(owed);
-    let topup = pool.min(owed - slash);
+    // capped by what this seller's own sales paid into the pool: a seller and buyer acting
+    // together can only get back insurance they funded themselves, never drain the pool
+    let ck = Key::Covered(o.seller.clone());
+    let covered: i128 = env.storage().persistent().get(&ck).unwrap_or(0);
+    let topup = pool.min(owed - slash).min(covered);
+    save(env, &ck, &(covered - topup));
     o.bond -= slash;
     save(env, &Key::Offer(i.offer_id), &o);
     env.storage().instance().set(&Key::Insurance, &(pool - topup));
@@ -860,6 +869,9 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     if fee > 0 {
         let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
         env.storage().instance().set(&Key::Insurance, &(pool + ins));
+        let ck = Key::Covered(o.seller.clone());
+        let mine: i128 = env.storage().persistent().get(&ck).unwrap_or(0);
+        save(env, &ck, &(mine + ins));
     }
     let mut done = i.clone();
     done.fee = fee;
@@ -926,7 +938,13 @@ fn close(env: &Env, intent_id: u64, i: &Intent) {
     if let Some(first) = env.storage().persistent().get::<Key, Vec<Address>>(&Key::FirstPanel(intent_id)) {
         panel.append(&first);
     }
-    env.storage().persistent().remove(&Key::Ruling(intent_id));
+    // a case that ends another way (a late proof) returns an appeal bond to whoever posted it
+    if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
+        if let Some(by) = r.appellant {
+            token::Client::new(env, &cfg(env).usdc).transfer(&env.current_contract_address(), &by, &r.appeal_bond);
+        }
+        env.storage().persistent().remove(&Key::Ruling(intent_id));
+    }
     for a in panel.iter() {
         let jk = Key::Juror(a);
         if let Some(mut j) = env.storage().persistent().get::<Key, Juror>(&jk) {
@@ -1429,6 +1447,11 @@ impl Ramp {
         let i: Intent = load(&env, &Key::Intent(intent_id));
         let o: Offer = load(&env, &Key::Offer(i.offer_id));
         o.seller.require_auth();
+        // once the panel has ruled, the order ends by that ruling: releasing by hand would skip
+        // the bond slash and the lost-dispute record
+        if env.storage().persistent().has(&Key::Ruling(intent_id)) {
+            panic_with_error!(&env, Error::Ruled);
+        }
         settle(&env, intent_id, &i, Bytes::from_slice(&env, b"seller"), false);
     }
 
@@ -1533,7 +1556,8 @@ impl Ramp {
         let c = cfg(&env);
         let first: Vec<Address> = load(&env, &Key::Panel(intent_id));
         let panel = draw_panel(&env, &c, &i, &o, &first);
-        if panel.is_empty() {
+        // an appeal is heard by at least as many jurors as the ruling it overturns
+        if panel.is_empty() || panel.len() < first.len() {
             panic_with_error!(&env, Error::NoPanel);
         }
         let bond = i.amount * APPEAL_BOND_BPS / 10_000;

@@ -37,6 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/disputes" className="dot" data-i18n="">Disputes</Link>
             <Link href="/receipts" className="dot" data-i18n="">Receipts</Link>
             <Link href="/stats" className="dot" data-i18n="">Numbers</Link>
+            <Link href="/verify" className="dot" data-i18n="">Verify</Link>
             <Link href="/#buy" className="btn" data-i18n="">Buy USDC</Link>
             <LangSwitch />
           </nav>

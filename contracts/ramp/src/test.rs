@@ -1156,7 +1156,8 @@ fn insurance_tops_up_a_missing_bond_by_rule() {
     t.ramp.dispute(&t.buyer, &i);
     t.ramp.vote(&a1, &i, &true);
     t.ramp.vote(&a2, &i, &true);
-    // the pool pays what it holds, up to the 10% owed; nobody decides it, and no admin can
+    // the pool pays by rule, up to the 10% owed and up to what this seller's sales paid in;
+    // nobody decides it, and no admin can
     assert_eq!(t.usdc.balance(&t.buyer) - before, net(10 * USDC_UNIT) + pool);
     // what is left is this order's own share of the fee
     assert_eq!(t.ramp.insurance(), (10 * USDC_UNIT - net(10 * USDC_UNIT)) / 5);
@@ -1166,9 +1167,9 @@ fn code<T, E>(r: Result<T, Result<soroban_sdk::Error, E>>) -> u32 {
     match r { Err(Ok(e)) => e.get_code(), _ => panic!("expected a contract error") }
 }
 
-/// 100 USDC order with a three-arbiter first panel and two fresh arbiters for an appeal.
-fn large_dispute(t: &T) -> (u64, u64, [Address; 5]) {
-    let a: [Address; 5] = core::array::from_fn(|_| Address::generate(&t.env));
+/// 100 USDC order with a three-arbiter first panel and three fresh arbiters for an appeal.
+fn large_dispute(t: &T) -> (u64, u64, [Address; 6]) {
+    let a: [Address; 6] = core::array::from_fn(|_| Address::generate(&t.env));
     t.ramp.set_policy(&25, &t.admin, &Vec::from_slice(&t.env, &a), &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
     let o = offer(&t);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(100 * USDC_UNIT), &None, &None);
@@ -1194,8 +1195,10 @@ fn large_orders_can_appeal_to_a_fresh_panel() {
     t.ramp.appeal(&t.buyer, &i);
     assert_eq!(t.usdc.balance(&t.buyer), 0);
     assert_eq!(code(t.ramp.try_appeal(&t.buyer, &i)), Error::AppealClosed as u32);
-    // a new panel with nobody from the first one
+    // a new panel, as large, with nobody from the first one; the seller cannot dodge the
+    // ruling by releasing by hand
     assert_eq!(t.ramp.panel(&i), Vec::from_slice(&t.env, &a[3..]));
+    assert_eq!(code(t.ramp.try_seller_release(&i)), Error::Ruled as u32);
     assert_eq!(code(t.ramp.try_vote(&a[0], &i, &true)), Error::NotArbiter as u32);
     t.ramp.vote(&a[3], &i, &true);
     t.ramp.vote(&a[4], &i, &true);
@@ -1203,6 +1206,31 @@ fn large_orders_can_appeal_to_a_fresh_panel() {
     assert_eq!(t.usdc.balance(&t.buyer), net(100 * USDC_UNIT) + 5 * USDC_UNIT + 5 * USDC_UNIT);
     assert_eq!(t.ramp.offer(&o).bond, 0);
     assert!(t.ramp.ruling(&i).is_none());
+}
+
+#[test]
+fn colluding_pairs_cannot_drain_the_insurance_pool() {
+    let t = setup();
+    let (a1, a2, a3) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, a1.clone(), a2.clone(), a3.clone()], &2, &0, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    // an honest seller's sales fill the pool
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.seller_release(&i);
+    let pool = t.ramp.insurance();
+    // a fresh seller with no sales loses a dispute to their own sock puppet: nothing from the pool
+    let sock = Address::generate(&t.env);
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&sock, &(100 * USDC_UNIT));
+    let sealed = Bytes::from_slice(&t.env, b"x");
+    let o2 = t.ramp.create_offer(&sock, &(100 * USDC_UNIT), &symbol_short!("EUR"), &PRICE, &symbol_short!("wise"), &payee_hash(&t.env, "sock"), &sealed, &open_terms());
+    let puppet = Address::generate(&t.env);
+    let i2 = t.ramp.signal_intent(&puppet, &puppet, &o2, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&puppet, &i2);
+    t.ramp.vote(&a1, &i2, &true);
+    t.ramp.vote(&a2, &i2, &true);
+    assert_eq!(t.usdc.balance(&puppet), net(10 * USDC_UNIT));
+    // the honest seller's insurance is untouched (plus this order's own fee share)
+    assert_eq!(t.ramp.insurance(), pool + (10 * USDC_UNIT - net(10 * USDC_UNIT)) / 5);
 }
 
 #[test]
