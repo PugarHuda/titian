@@ -10,7 +10,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
-> **In 30 seconds.** Press one button at https://titian-six.vercel.app/judge: a new test user buys USDC with a proven
+- Demo video (3:55, every click real on testnet, chapters in the description): https://youtu.be/i2C5Jz8aRuI (longer 4:53 cut with a passkey payment and judge mode: https://youtu.be/j-xZYz-5G2U)
 > transfer, five forged proofs are refused by the contract, a dispute goes to the staked jury, and USDC is cashed out
 > to a PIX QR code through Fystack and Gaian, each step linked to its testnet transaction.
 >
