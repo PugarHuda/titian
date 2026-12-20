@@ -485,10 +485,18 @@ and the contract was redeployed:
   - A seller could dodge a ruling by releasing by hand.
   - An appeal bond could be stranded if a late proof settled the order.
   - An appeal panel could be smaller than the panel it overturns.
-- **Known, not fixed: votes are public while a panel is still voting.** A later juror can see the earlier votes and
-  follow them, which weakens the coherence incentive. The fix is commit-reveal voting as in Kleros (each juror posts a
-  hash of the vote and a salt, then reveals once all have committed). It needs a new contract, not an upgrade, so it
-  is on the roadmap rather than in this deployment.
+- **Fixed in the source, not in the live deployment: votes were public while a panel was still voting.** A later
+  juror could see the earlier votes and follow them, which weakens the coherence incentive. `main` now has
+  commit-reveal voting as in Kleros: `commit_vote` posts sha256(juror ‖ order ‖ vote ‖ salt), and `reveal_vote` opens
+  only once every juror has committed or 12 hours have passed, after which nobody can commit. The commitment names
+  its juror, so copying someone else's does not work. Tests: `votes_stay_sealed_until_the_panel_has_committed`,
+  `a_juror_who_never_commits_cannot_hold_the_panel_up`, and every earlier panel test now votes this way.
+- **Same, for liquidity griefing: a refundable buyer deposit.** `set_buyer_deposit` lets a seller ask for up to 10% of
+  each order, locked while it is open, returned when it ends any other way, and paid to the seller if the buyer lets
+  it expire or loses it to the panel. Test: `a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry`.
+- **Why both wait:** the live contract has no upgrade function, by design, so shipping them means a new contract id,
+  and every live record (the PayPal order, the demo video, receipts) points at the current one. The deployed WASM is
+  tag `v1.3.1`; `main` is v1.4 source, built and tested in CI.
 - **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
   stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
   `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
@@ -519,10 +527,10 @@ Notes for the next team building on Soroban:
 
 ## Roadmap
 
-- **Commit-reveal panel votes** (see the security review).
+- **Deploy v1.4** (commit-reveal votes and buyer deposits, both in `main`), with the web app committing and revealing
+  for jurors and showing the deposit on offers that ask for one.
 - **Mediation before a panel**, as in Bisq: the two sides are first offered a split they can both sign, and jurors are
   drawn only if that fails.
-- **SEP-7 payment links** so a seller's wallet can sign `create_offer` from a QR code.
 - **Reputation as a soulbound token**, so a seller's record (`seller_stats`) can be shown outside Titian.
 - **Passkey wallets and SEP-45** web auth for buyers who have no wallet.
 - **zk-email (DKIM) proofs** of bank notification emails, for banks that no attestor can log in to.
@@ -535,7 +543,7 @@ Notes for the next team building on Soroban:
 ## Repository
 
 ```
-contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 46 tests
+contracts/ramp/        Soroban escrow (Rust, soroban-sdk 30) + 49 tests
   src/lib.rs           offers, intents, fulfill, panel disputes, bonds, remittances, limits, fee, Reflector band, SEP-24 status
   src/proof.rs         claim digest, JSON field reader, decimal parser (pure, no_std)
   src/test.rs          signed-claim tests incl. a real Reclaim production proof, and the escrow invariant fuzz test

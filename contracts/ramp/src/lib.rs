@@ -23,7 +23,7 @@ use oracle::{Asset, ReflectorClient};
 use tw::TwClient;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
-    Address, Bytes, BytesN, Env, Map, String, Symbol, Vec,
+    xdr::ToXdr, Address, Bytes, BytesN, Env, Map, String, Symbol, Vec,
 };
 
 /// Fixed-point scale for prices: fiat units per 1 USDC, times 10^7.
@@ -82,6 +82,13 @@ pub enum Error {
     /// No juror left to hear an appeal.
     NoPanel = 41,
     AppealClosed = 42,
+    /// Commit-reveal: the reveal phase has not opened yet (not every juror has committed and
+    /// the commit window is still running).
+    RevealNotOpen = 43,
+    /// Commit-reveal: the reveal phase is open, so no new commitments.
+    RevealOpen = 44,
+    /// Commit-reveal: no commitment from this juror, or the vote and salt do not match it.
+    BadReveal = 45,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -123,6 +130,8 @@ const JUROR_SLASH_BPS: i128 = 1_000;
 /// the losing side may appeal once to a fresh panel (Kleros, Bisq). Smaller orders execute at once.
 const APPEAL_MIN: i128 = 100 * USDC_UNIT;
 const APPEAL_WINDOW: u64 = 86_400;
+/// Commit-reveal: how long jurors have to commit before reveals open without the stragglers.
+pub const COMMIT_WINDOW: u64 = 43_200;
 /// The appellant posts 5% of the order: refunded if the appeal overturns the ruling, otherwise
 /// it goes to the insurance pool.
 const APPEAL_BOND_BPS: i128 = 500;
@@ -279,6 +288,14 @@ pub struct Votes {
     pub seller: Vec<Address>,
 }
 
+/// A buyer's refundable deposit on one intent.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Deposit {
+    pub by: Address,
+    pub amount: i128,
+}
+
 /// A panel ruling on an order of at least APPEAL_MIN, waiting out its appeal window.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -405,6 +422,14 @@ enum Key {
     FirstVotes(u64),
     /// Insurance a seller's own sales paid in, and so the most it can pay their buyers.
     Covered(Address),
+    /// Commit-reveal: each juror's sealed vote for the current round, and when the first came.
+    Commits(u64),
+    CommitAt(u64),
+    /// Anti-griefing, opt-in per offer: the share (bps) of an order its buyer locks while it is open.
+    BuyerDeposit(u64),
+    /// The deposit an open intent's buyer locked: back when the order ends any other way,
+    /// the seller's when the buyer lets it expire or loses it to the panel.
+    Deposit(u64),
 }
 
 #[contractevent]
@@ -640,6 +665,38 @@ fn fair_price_opt(env: &Env, c: &Config, currency: &Symbol) -> Option<i128> {
     }
     let d = o.try_decimals().ok().and_then(|r| r.ok())?;
     Some(10i128.pow(d) * PRICE_SCALE * sum_w / sum_pw)
+}
+
+fn commitment(env: &Env, arbiter: &Address, intent_id: u64, to_buyer: bool, salt: &BytesN<32>) -> BytesN<32> {
+    let mut b = arbiter.clone().to_xdr(env);
+    b.extend_from_array(&intent_id.to_be_bytes());
+    b.push_back(to_buyer as u8);
+    b.append(&Bytes::from(salt.clone()));
+    env.crypto().sha256(&b).into()
+}
+
+/// The checks every juror action shares: a disputed order, a member of its current panel, and
+/// no first-round ruling waiting out its appeal window. Returns the panel.
+fn juror_check(env: &Env, arbiter: &Address, intent_id: u64) -> Vec<Address> {
+    let i: Intent = load(env, &Key::Intent(intent_id));
+    if !i.disputed {
+        panic_with_error!(env, Error::NotDisputed);
+    }
+    let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
+    if !panel.contains(arbiter) {
+        panic_with_error!(env, Error::NotArbiter);
+    }
+    if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
+        if r.appellant.is_none() {
+            panic_with_error!(env, Error::Ruled);
+        }
+    }
+    panel
+}
+
+fn reveal_open(env: &Env, intent_id: u64, panel: &Vec<Address>, commits: &Map<Address, BytesN<32>>) -> bool {
+    commits.len() >= panel.len()
+        || env.storage().persistent().get::<Key, u64>(&Key::CommitAt(intent_id)).is_some_and(|at| env.ledger().timestamp() >= at + COMMIT_WINDOW)
 }
 
 fn buyer_limit(env: &Env, c: &Config, recipient: &Address) -> i128 {
@@ -935,6 +992,13 @@ fn unwind(env: &Env, intent_id: u64, i: &Intent, strike_buyer: bool) {
         strike(env, &i.recipient);
     }
     let mut o: Offer = load(env, &Key::Offer(i.offer_id));
+    // the buyer let it expire or lost it: their deposit compensates the seller for the lock
+    if strike_buyer {
+        if let Some(d) = env.storage().persistent().get::<Key, Deposit>(&Key::Deposit(intent_id)) {
+            token::Client::new(env, &cfg(env).usdc).transfer(&env.current_contract_address(), &o.seller, &d.amount);
+            env.storage().persistent().remove(&Key::Deposit(intent_id));
+        }
+    }
     o.locked -= i.amount;
     o.available += i.amount;
     save(env, &Key::Offer(i.offer_id), &o);
@@ -944,6 +1008,11 @@ fn unwind(env: &Env, intent_id: u64, i: &Intent, strike_buyer: bool) {
 }
 
 fn close(env: &Env, intent_id: u64, i: &Intent) {
+    // any other ending (settled, released, cancelled in time, ruled for the buyer): deposit back
+    if let Some(d) = env.storage().persistent().get::<Key, Deposit>(&Key::Deposit(intent_id)) {
+        token::Client::new(env, &cfg(env).usdc).transfer(&env.current_contract_address(), &d.by, &d.amount);
+        env.storage().persistent().remove(&Key::Deposit(intent_id));
+    }
     env.storage().persistent().remove(&Key::Intent(intent_id));
     env.storage().persistent().remove(&Key::Claimed(intent_id));
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
@@ -1369,6 +1438,18 @@ impl Ramp {
         }
         let fee = amount * c.fee_bps as i128 / 10_000;
         let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref, fee, disputed: false, onward: Vec::from_iter(&env, onward) };
+        // reserving is free otherwise, so anyone could lock the seller's USDC for an hour at a
+        // time; on offers that ask for it, the buyer puts up a small deposit while the order is open
+        let bps: u32 = env.storage().persistent().get(&Key::BuyerDeposit(offer_id)).unwrap_or(0);
+        if bps > 0 {
+            // the recipient pays it: already signed unless the offer's gate called for them
+            if intent.caller != recipient && o.gate.as_ref() == Some(&intent.caller) {
+                recipient.require_auth();
+            }
+            let d = amount * bps as i128 / 10_000;
+            token::Client::new(&env, &c.usdc).transfer(&recipient, &env.current_contract_address(), &d);
+            save(&env, &Key::Deposit(id), &Deposit { by: recipient.clone(), amount: d });
+        }
         save(&env, &Key::Intent(id), &intent);
         save(&env, &open, &id);
         set_ref(&env, &intent, id, RefState::Pending);
@@ -1396,6 +1477,27 @@ impl Ramp {
             i.caller.require_auth();
         }
         unwind(&env, intent_id, &i, expired);
+    }
+
+    /// The seller asks buyers of this offer for a refundable deposit of `bps` of each order (at
+    /// most 10%), forfeited to the seller if the buyer lets the order expire or loses it to the
+    /// panel. 0 turns it off for new orders; open orders keep the deposit they locked.
+    pub fn set_buyer_deposit(env: Env, offer_id: u64, bps: u32) {
+        let o: Offer = load(&env, &Key::Offer(offer_id));
+        o.seller.require_auth();
+        if bps > 1_000 {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        if bps == 0 {
+            env.storage().persistent().remove(&Key::BuyerDeposit(offer_id));
+        } else {
+            save(&env, &Key::BuyerDeposit(offer_id), &bps);
+        }
+    }
+
+    /// The deposit an open intent's buyer locked, if its offer asks for one.
+    pub fn deposit(env: Env, intent_id: u64) -> Option<Deposit> {
+        env.storage().persistent().get(&Key::Deposit(intent_id))
     }
 
     /// The seller opts an offer into optimistic settlement: a buyer who paid on a rail with no
@@ -1512,24 +1614,49 @@ impl Ramp {
         EvidenceAdded { intent_id, by }.publish(&env);
     }
 
-    /// One panel member's vote on a dispute. When `arbiter_k` votes agree, it executes: to
-    /// the buyer (plus 10% of the amount from the seller's bond), or back to the seller.
-    pub fn vote(env: Env, arbiter: Address, intent_id: u64, to_buyer: bool) {
+    /// The commitment a juror posts for a vote: sha256(juror address XDR || intent id (u64 BE) ||
+    /// vote byte || salt). It names the juror, so nobody can copy another juror's commitment and
+    /// reveal it as their own once that juror's reveal makes the salt public.
+    pub fn vote_commitment(env: Env, arbiter: Address, intent_id: u64, to_buyer: bool, salt: BytesN<32>) -> BytesN<32> {
+        commitment(&env, &arbiter, intent_id, to_buyer, &salt)
+    }
+
+    /// Commit-reveal, step 1: a panel member seals a vote. Votes stay hidden until every member
+    /// has committed or COMMIT_WINDOW has passed since the first commitment, so no juror can wait
+    /// to see which way the panel leans and follow it to keep their stake.
+    pub fn commit_vote(env: Env, arbiter: Address, intent_id: u64, commitment: BytesN<32>) {
         arbiter.require_auth();
+        let panel = juror_check(&env, &arbiter, intent_id);
+        let key = Key::Commits(intent_id);
+        let mut m: Map<Address, BytesN<32>> = env.storage().persistent().get(&key).unwrap_or(Map::new(&env));
+        if m.contains_key(arbiter.clone()) {
+            panic_with_error!(&env, Error::AlreadyVoted);
+        }
+        if reveal_open(&env, intent_id, &panel, &m) {
+            panic_with_error!(&env, Error::RevealOpen);
+        }
+        m.set(arbiter, commitment);
+        save(&env, &key, &m);
+        if !env.storage().persistent().has(&Key::CommitAt(intent_id)) {
+            save(&env, &Key::CommitAt(intent_id), &env.ledger().timestamp());
+        }
+    }
+
+    /// Commit-reveal, step 2: once reveals are open, the juror shows the vote and salt. When
+    /// `arbiter_k` revealed votes agree, it executes: to the buyer (plus 10% of the amount from
+    /// the seller's bond), or back to the seller.
+    pub fn reveal_vote(env: Env, arbiter: Address, intent_id: u64, to_buyer: bool, salt: BytesN<32>) {
+        arbiter.require_auth();
+        let panel = juror_check(&env, &arbiter, intent_id);
+        let m: Map<Address, BytesN<32>> = env.storage().persistent().get(&Key::Commits(intent_id)).unwrap_or(Map::new(&env));
+        if !reveal_open(&env, intent_id, &panel, &m) {
+            panic_with_error!(&env, Error::RevealNotOpen);
+        }
+        if m.get(arbiter.clone()) != Some(commitment(&env, &arbiter, intent_id, to_buyer, &salt)) {
+            panic_with_error!(&env, Error::BadReveal);
+        }
         let c = cfg(&env);
         let i: Intent = load(&env, &Key::Intent(intent_id));
-        if !i.disputed {
-            panic_with_error!(&env, Error::NotDisputed);
-        }
-        let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(&env));
-        if !panel.contains(&arbiter) {
-            panic_with_error!(&env, Error::NotArbiter);
-        }
-        if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
-            if r.appellant.is_none() {
-                panic_with_error!(&env, Error::Ruled);
-            }
-        }
         // never fewer than a majority of the drawn panel, whatever arbiter_k says
         let k = c.arbiter_k.min(panel.len()).max(panel.len() / 2 + 1);
         let key = Key::Votes(intent_id);
@@ -1581,6 +1708,8 @@ impl Ramp {
         save(&env, &Key::FirstPanel(intent_id), &first);
         save(&env, &Key::Panel(intent_id), &panel);
         env.storage().persistent().remove(&Key::Votes(intent_id));
+        env.storage().persistent().remove(&Key::Commits(intent_id));
+        env.storage().persistent().remove(&Key::CommitAt(intent_id));
         r.appellant = Some(by.clone());
         r.appeal_bond = bond;
         save(&env, &rk, &r);

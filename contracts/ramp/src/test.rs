@@ -121,6 +121,33 @@ struct T {
     sk: SigningKey,
 }
 
+// ---- commit-reveal voting: jurors commit sealed votes, then reveal them together ----
+std::thread_local! {
+    static SEALED: core::cell::RefCell<std::vec::Vec<(Address, u64, bool, BytesN<32>)>> = core::cell::RefCell::new(std::vec::Vec::new());
+}
+
+/// A juror commits a sealed vote; `reveal` opens it later.
+fn vote(t: &T, a: &Address, i: u64, to_buyer: bool) {
+    let n = SEALED.with(|s| s.borrow().len()) as u8;
+    let salt = BytesN::from_array(&t.env, &[n.wrapping_add(7); 32]);
+    let c = t.ramp.vote_commitment(a, &i, &to_buyer, &salt);
+    t.ramp.commit_vote(a, &i, &c);
+    SEALED.with(|s| s.borrow_mut().push((a.clone(), i, to_buyer, salt)));
+}
+
+/// Opens the reveal phase (by waiting out the commit window if some juror never committed)
+/// and reveals every sealed vote on this order, in commit order.
+fn reveal(t: &T, i: u64) {
+    let mine: std::vec::Vec<_> = SEALED.with(|s| s.borrow_mut().extract_if(.., |v| v.1 == i).collect());
+    if (mine.len() as u32) < t.ramp.panel(&i).len() {
+        t.env.ledger().set_timestamp(t.env.ledger().timestamp() + COMMIT_WINDOW);
+    }
+    for (a, _, b, salt) in mine {
+        // a ruling reached by earlier reveals ends the round: later ones are refused, as on-chain
+        let _ = t.ramp.try_reveal_vote(&a, &i, &b, &salt);
+    }
+}
+
 fn setup() -> T {
     let env = Env::default();
     env.mock_all_auths();
@@ -431,12 +458,13 @@ fn disputes_freeze_until_the_arbiter_decides() {
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     let stranger = Address::generate(&t.env);
     assert_eq!(t.ramp.try_dispute(&stranger, &i).unwrap_err().unwrap().get_code(), Error::NotParty as u32);
-    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotDisputed as u32);
+    assert_eq!(t.ramp.try_commit_vote(&t.admin, &i, &BytesN::from_array(&t.env, &[0; 32])).unwrap_err().unwrap().get_code(), Error::NotDisputed as u32);
     t.ramp.dispute(&t.buyer, &i);
     // past expiry nobody can quietly cancel it
     t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 7200);
     assert_eq!(t.ramp.try_cancel_intent(&i).unwrap_err().unwrap().get_code(), Error::Disputed as u32);
-    t.ramp.vote(&t.admin, &i, &false);
+    vote(&t, &t.admin, i, false);
+    reveal(&t, i);
     let of = t.ramp.offer(&o);
     assert_eq!((of.available, of.locked), (100 * USDC_UNIT, 0));
 
@@ -560,15 +588,17 @@ fn panel_votes_and_slashes_the_bond() {
     assert_eq!(t.usdc.balance(&t.seller), 895 * USDC_UNIT);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.dispute(&t.buyer, &i);
-    t.ramp.vote(&a1, &i, &true);
-    assert_eq!(t.ramp.try_vote(&a1, &i, &true).unwrap_err().unwrap().get_code(), Error::AlreadyVoted as u32);
-    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
-    assert_eq!(t.ramp.votes(&i).buyer.len(), 1);
+    vote(&t, &a1, i, true);
+    assert_eq!(t.ramp.try_commit_vote(&a1, &i, &BytesN::from_array(&t.env, &[0; 32])).unwrap_err().unwrap().get_code(), Error::AlreadyVoted as u32);
+    assert_eq!(t.ramp.try_commit_vote(&t.admin, &i, &BytesN::from_array(&t.env, &[0; 32])).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+    // sealed: a committed vote shows nowhere until reveals open
+    assert_eq!(t.ramp.votes(&i).buyer.len(), 0);
     // one vote is not a ruling
     assert_eq!(t.usdc.balance(&t.buyer), 0);
     // a split panel waits; the second buyer vote decides
-    t.ramp.vote(&a3, &i, &false);
-    t.ramp.vote(&a2, &i, &true);
+    vote(&t, &a3, i, false);
+    vote(&t, &a2, i, true);
+    reveal(&t, i);
     // the buyer gets the USDC plus 10% of it from the seller's bond
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT) + USDC_UNIT);
     let of = t.ramp.offer(&o);
@@ -775,15 +805,16 @@ fn staked_jurors_are_drawn_for_disputes() {
     // three staked jurors, never the seller in the dispute, not the admin while the pool suffices
     assert_eq!(panel.len(), 3);
     assert!(!panel.contains(&t.seller) && !panel.contains(&t.admin) && !panel.contains(&late));
-    assert_eq!(t.ramp.try_vote(&t.admin, &i, &true).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
+    assert_eq!(t.ramp.try_commit_vote(&t.admin, &i, &BytesN::from_array(&t.env, &[0; 32])).unwrap_err().unwrap().get_code(), Error::NotArbiter as u32);
     // a juror on an open case cannot take the stake and run
     let j0 = panel.get(0).unwrap();
     assert_eq!(t.ramp.try_leave_panel(&j0).unwrap_err().unwrap().get_code(), Error::JurorBusy as u32);
     // one juror votes against the ruling: 10% of their stake goes to the two who carried it
     let dissent = panel.get(2).unwrap();
-    t.ramp.vote(&dissent, &i, &false);
-    t.ramp.vote(&j0, &i, &true);
-    t.ramp.vote(&panel.get(1).unwrap(), &i, &true);
+    vote(&t, &dissent, i, false);
+    vote(&t, &j0, i, true);
+    vote(&t, &panel.get(1).unwrap(), i, true);
+    reveal(&t, i);
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT) + USDC_UNIT);
     assert_eq!(t.ramp.juror(&dissent).unwrap().stake, 9 * USDC_UNIT);
     assert_eq!(t.ramp.juror(&panel.get(1).unwrap()).unwrap().stake, 10 * USDC_UNIT + USDC_UNIT / 2);
@@ -897,7 +928,12 @@ fn escrow_always_backs_every_offer() {
                 let panel = t.ramp.panel(&i);
                 if !panel.is_empty() {
                     let m = panel.get(pick(&mut rng, panel.len() as usize) as u32).unwrap();
-                    let _ = t.ramp.try_vote(&m, &i, &to_buyer);
+                    // commit, or reveal if already committed (a wrong guess at the vote is refused)
+                    let salt = BytesN::from_array(&t.env, &[if to_buyer { 1 } else { 2 }; 32]);
+                    let cm = t.ramp.vote_commitment(&m, &i, &to_buyer, &salt);
+                    if t.ramp.try_commit_vote(&m, &i, &cm).is_err() {
+                        let _ = t.ramp.try_reveal_vote(&m, &i, &to_buyer, &salt);
+                    }
                 }
             }
             7 => {
@@ -1129,7 +1165,8 @@ fn optimistic_claims_settle_unless_the_seller_objects() {
     t.env.ledger().set_timestamp(made + 7_000);
     t.ramp.dispute(&t.seller, &late);
     assert_eq!(code(t.ramp.try_finalize(&late)), Error::Disputed as u32);
-    t.ramp.vote(&t.admin, &late, &false);
+    vote(&t, &t.admin, late, false);
+    reveal(&t, late);
 
     // the seller objects in time: the panel decides, finalize cannot
     let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
@@ -1154,8 +1191,9 @@ fn insurance_tops_up_a_missing_bond_by_rule() {
     let before = t.usdc.balance(&t.buyer);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.dispute(&t.buyer, &i);
-    t.ramp.vote(&a1, &i, &true);
-    t.ramp.vote(&a2, &i, &true);
+    vote(&t, &a1, i, true);
+    vote(&t, &a2, i, true);
+    reveal(&t, i);
     // the pool pays by rule, up to the 10% owed and up to what this seller's sales paid in;
     // nobody decides it, and no admin can
     assert_eq!(t.usdc.balance(&t.buyer) - before, net(10 * USDC_UNIT) + pool);
@@ -1182,12 +1220,13 @@ fn large_orders_can_appeal_to_a_fresh_panel() {
     let t = setup();
     let (o, i, a) = large_dispute(&t);
     assert_eq!(t.ramp.panel(&i), Vec::from_slice(&t.env, &a[..3]));
-    t.ramp.vote(&a[0], &i, &false);
-    t.ramp.vote(&a[1], &i, &false);
+    vote(&t, &a[0], i, false);
+    vote(&t, &a[1], i, false);
+    reveal(&t, i);
     // a ruling on a large order waits: nothing moved, no more votes, no timeout refund
     assert_eq!(t.ramp.offer(&o).locked, 100 * USDC_UNIT);
     assert!(!t.ramp.ruling(&i).unwrap().to_buyer);
-    assert_eq!(code(t.ramp.try_vote(&a[2], &i, &true)), Error::Ruled as u32);
+    assert_eq!(code(t.ramp.try_commit_vote(&a[2], &i, &BytesN::from_array(&t.env, &[0; 32]))), Error::Ruled as u32);
     assert_eq!(code(t.ramp.try_execute_ruling(&i)), Error::Ruled as u32);
     // only the losing side appeals, once, posting 5%
     assert_eq!(code(t.ramp.try_appeal(&t.seller, &i)), Error::NotParty as u32);
@@ -1199,9 +1238,10 @@ fn large_orders_can_appeal_to_a_fresh_panel() {
     // ruling by releasing by hand
     assert_eq!(t.ramp.panel(&i), Vec::from_slice(&t.env, &a[3..]));
     assert_eq!(code(t.ramp.try_seller_release(&i)), Error::Ruled as u32);
-    assert_eq!(code(t.ramp.try_vote(&a[0], &i, &true)), Error::NotArbiter as u32);
-    t.ramp.vote(&a[3], &i, &true);
-    t.ramp.vote(&a[4], &i, &true);
+    assert_eq!(code(t.ramp.try_commit_vote(&a[0], &i, &BytesN::from_array(&t.env, &[0; 32]))), Error::NotArbiter as u32);
+    vote(&t, &a[3], i, true);
+    vote(&t, &a[4], i, true);
+    reveal(&t, i);
     // overturned and final: the buyer gets the USDC, 10% from the bond, and the appeal bond back
     assert_eq!(t.usdc.balance(&t.buyer), net(100 * USDC_UNIT) + 5 * USDC_UNIT + 5 * USDC_UNIT);
     assert_eq!(t.ramp.offer(&o).bond, 0);
@@ -1226,8 +1266,9 @@ fn colluding_pairs_cannot_drain_the_insurance_pool() {
     let puppet = Address::generate(&t.env);
     let i2 = t.ramp.signal_intent(&puppet, &puppet, &o2, &(10 * USDC_UNIT), &None, &None);
     t.ramp.dispute(&puppet, &i2);
-    t.ramp.vote(&a1, &i2, &true);
-    t.ramp.vote(&a2, &i2, &true);
+    vote(&t, &a1, i2, true);
+    vote(&t, &a2, i2, true);
+    reveal(&t, i2);
     assert_eq!(t.usdc.balance(&puppet), net(10 * USDC_UNIT));
     // the honest seller's insurance is untouched (plus this order's own fee share)
     assert_eq!(t.ramp.insurance(), pool + (10 * USDC_UNIT - net(10 * USDC_UNIT)) / 5);
@@ -1237,8 +1278,9 @@ fn colluding_pairs_cannot_drain_the_insurance_pool() {
 fn an_unappealed_ruling_executes_after_the_window() {
     let t = setup();
     let (o, i, a) = large_dispute(&t);
-    t.ramp.vote(&a[0], &i, &true);
-    t.ramp.vote(&a[2], &i, &true);
+    vote(&t, &a[0], i, true);
+    vote(&t, &a[2], i, true);
+    reveal(&t, i);
     let now = t.env.ledger().timestamp();
     t.env.ledger().set_timestamp(now + 86_401);
     assert_eq!(code(t.ramp.try_appeal(&t.seller, &i)), Error::AppealClosed as u32);
@@ -1263,8 +1305,9 @@ fn an_overturned_first_panel_is_the_one_slashed() {
     let (_, i, _) = large_dispute(&t);
     let first = t.ramp.panel(&i);
     // two jurors of the first panel rule the buyer out
-    t.ramp.vote(&first.get(0).unwrap(), &i, &false);
-    t.ramp.vote(&first.get(1).unwrap(), &i, &false);
+    vote(&t, &first.get(0).unwrap(), i, false);
+    vote(&t, &first.get(1).unwrap(), i, false);
+    reveal(&t, i);
     sac.mint(&t.buyer, &(5 * USDC_UNIT));
     t.ramp.appeal(&t.buyer, &i);
     let second = t.ramp.panel(&i);
@@ -1272,8 +1315,9 @@ fn an_overturned_first_panel_is_the_one_slashed() {
     assert!(second.iter().all(|j| !first.contains(&j)));
     // the first panel's jurors cannot take their stake and run before the appeal ends
     assert_eq!(code(t.ramp.try_leave_panel(&first.get(0).unwrap())), Error::JurorBusy as u32);
-    t.ramp.vote(&second.get(0).unwrap(), &i, &true);
-    t.ramp.vote(&second.get(1).unwrap(), &i, &true);
+    vote(&t, &second.get(0).unwrap(), i, true);
+    vote(&t, &second.get(1).unwrap(), i, true);
+    reveal(&t, i);
     // judged against the final outcome: the two who ruled wrongly lose 10%, paid to the two
     // who got it right
     for k in 0..2 {
@@ -1281,4 +1325,87 @@ fn an_overturned_first_panel_is_the_one_slashed() {
         assert_eq!(t.ramp.juror(&second.get(k).unwrap()).unwrap().stake, 11 * USDC_UNIT);
     }
     t.ramp.leave_panel(&first.get(0).unwrap());
+}
+
+#[test]
+fn votes_stay_sealed_until_the_panel_has_committed() {
+    let t = setup();
+    let (a1, a2, a3) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, a1.clone(), a2.clone(), a3.clone()], &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    let salt = |n: u8| BytesN::from_array(&t.env, &[n; 32]);
+    let c1 = t.ramp.vote_commitment(&a1, &i, &true, &salt(1));
+    t.ramp.commit_vote(&a1, &i, &c1);
+    // nobody reveals while a juror can still commit after seeing it
+    assert_eq!(code(t.ramp.try_reveal_vote(&a1, &i, &true, &salt(1))), Error::RevealNotOpen as u32);
+    // copying a1's commitment does not let a2 reveal a1's vote: the commitment names its juror
+    t.ramp.commit_vote(&a2, &i, &c1);
+    let c3 = t.ramp.vote_commitment(&a3, &i, &false, &salt(3));
+    t.ramp.commit_vote(&a3, &i, &c3);
+    assert_eq!(code(t.ramp.try_reveal_vote(&a2, &i, &true, &salt(1))), Error::BadReveal as u32);
+    // a wrong salt or a different vote than the one committed is refused
+    assert_eq!(code(t.ramp.try_reveal_vote(&a3, &i, &true, &salt(3))), Error::BadReveal as u32);
+    assert_eq!(code(t.ramp.try_reveal_vote(&a1, &i, &true, &salt(9))), Error::BadReveal as u32);
+    t.ramp.reveal_vote(&a1, &i, &true, &salt(1));
+    assert_eq!(code(t.ramp.try_reveal_vote(&a1, &i, &true, &salt(1))), Error::AlreadyVoted as u32);
+    t.ramp.reveal_vote(&a3, &i, &false, &salt(3));
+    assert_eq!(t.usdc.balance(&t.buyer), 0, "split 1-1: no ruling yet");
+}
+
+#[test]
+fn a_juror_who_never_commits_cannot_hold_the_panel_up() {
+    let t = setup();
+    let (a1, a2, a3) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, a1.clone(), a2.clone(), a3.clone()], &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    let salt = BytesN::from_array(&t.env, &[5; 32]);
+    for a in [&a1, &a2] {
+        let c = t.ramp.vote_commitment(a, &i, &true, &salt);
+        t.ramp.commit_vote(a, &i, &c);
+    }
+    assert_eq!(code(t.ramp.try_reveal_vote(&a1, &i, &true, &salt)), Error::RevealNotOpen as u32);
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + COMMIT_WINDOW);
+    // the window has passed: reveals open, and a late commitment is refused
+    let fee = t.ramp.intent(&i).fee;
+    let late = t.ramp.vote_commitment(&a3, &i, &false, &salt);
+    assert_eq!(code(t.ramp.try_commit_vote(&a3, &i, &late)), Error::RevealOpen as u32);
+    t.ramp.reveal_vote(&a1, &i, &true, &salt);
+    t.ramp.reveal_vote(&a2, &i, &true, &salt);
+    // the order, less the fee, plus 10% of it from the seller's bond
+    assert_eq!(t.usdc.balance(&t.buyer), 10 * USDC_UNIT - fee + USDC_UNIT);
+}
+
+#[test]
+fn a_buyer_deposit_is_returned_on_payment_and_forfeited_on_expiry() {
+    let t = setup();
+    let o = offer(&t);
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&t.buyer, &(2 * USDC_UNIT));
+    assert_eq!(code(t.ramp.try_set_buyer_deposit(&o, &1_001)), Error::BadAmount as u32);
+    t.ramp.set_buyer_deposit(&o, &500); // 5% of each order
+    let seller_before = t.usdc.balance(&t.seller);
+
+    // paid and proven: the deposit comes back with the USDC
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    assert_eq!(t.ramp.deposit(&i), Some(Deposit { by: t.buyer.clone(), amount: USDC_UNIT / 2 }));
+    assert_eq!(t.usdc.balance(&t.buyer), 2 * USDC_UNIT - USDC_UNIT / 2);
+    let now = t.env.ledger().timestamp();
+    let ctx = context(i, "9.30", "seller-wise-42", "EUR", "777", now * 1000);
+    t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, now as u32));
+    assert_eq!(t.usdc.balance(&t.buyer), 2 * USDC_UNIT + net(10 * USDC_UNIT));
+    assert_eq!(t.ramp.deposit(&i), None);
+
+    // reserved and left to expire: the seller keeps the deposit for the hour it was locked
+    let j = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.env.ledger().set_timestamp(t.ramp.intent(&j).expires + 1);
+    t.ramp.cancel_intent(&j);
+    assert_eq!(t.usdc.balance(&t.seller), seller_before + USDC_UNIT / 2);
+    assert_eq!(t.usdc.balance(&t.buyer), 2 * USDC_UNIT - USDC_UNIT / 2 + net(10 * USDC_UNIT));
+
+    // a buyer with nothing to deposit cannot lock the offer at all
+    let stranger = Address::generate(&t.env);
+    assert!(t.ramp.try_signal_intent(&stranger, &stranger, &o, &(10 * USDC_UNIT), &None, &None).is_err());
 }
