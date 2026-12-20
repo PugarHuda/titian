@@ -50,7 +50,8 @@ flowchart TD
 **One minute instead:** https://titian-six.vercel.app/judge → **Run the whole tour**. It plays a new user on testnet:
 a test wallet reserves a seller's USDC, tries the five attacks below (the contract refuses each and names the
 check), settles with a proof, opens a dispute on a second order, cashes out through SEP-6, and spends USDC on a
-Brazilian PIX QR code through Gaian, linking every transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
+Brazilian PIX QR code through Gaian, twice: once straight from the wallet, once through the anchor's Fystack MPC
+treasury (deposit, Gaian payout, policy-governed refill), linking every transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
 below do the same by hand.
 
 1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
@@ -349,6 +350,7 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
 | SEP-31 receive, classic payments with hash memos, account data entries | `web/src/app/sep31`, `web/src/lib/sep31.ts` |
+| Fystack MPC wallet on Stellar testnet (Ed25519 API key, policies, approvals, webhooks) | the anchor's treasury: cash-out USDC lands in MPC custody, refills of the hot account follow a written policy (`web/src/lib/fystack.ts`, `web/src/lib/treasury.ts`) |
 | Gaian v2 API (PIX QR, `chainId` 148, USDC on Stellar) | spend the USDC at any PIX merchant: Gaian builds the Stellar payment, the buyer signs it (`web/src/lib/gaian.ts`) |
 | Fee and reserve sponsorship | a buyer never pays a Soroban fee: the anchor submits the reserve, proof and dispute transactions, and CAP-33 sponsors a new buyer's trustline. In judge mode the test wallet signs only its SEP-10 challenge and classic payments |
 | The anchor's SEP-1 `SIGNING_KEY` as an attestation key | `/api/attest?a=G…`: an account's seller and buyer record, signed, so another app can check it without reading Soroban |
@@ -405,6 +407,53 @@ sandbox PIX code with 4.79 USDC in
 [`153fed9f…`](https://stellar.expert/explorer/testnet/tx/153fed9f4e8013dbfebbb4e6339a3d4726e5ceffb10a606233e6ae756336b5e4),
 and Gaian reported the order `completed`. **Simulated:** Gaian's sandbox fakes the PIX payout and the KYC (the app
 sends Gaian's test identity, and refuses to outside the sandbox, where the user goes through Gaian's hosted KYC).
+
+## Fystack + Gaian: cash out to any QR code through the anchor's treasury (sponsored track)
+
+https://titian-six.vercel.app/cashout. Paste a PIX or VietQR code (or leave it empty for Gaian's sandbox code) and
+pay it with USDC. No local buyer is needed, and the anchor never holds the user's USDC in a hot key:
+
+```
+wallet ──USDC + memo──▶ Fystack MPC treasury ──(policy)──▶ anchor hot account ──Gaian order XDR──▶ Gaian ──▶ PIX / VietQR
+        1. quote          2. deposit, credited            4. refill             3. payout
+```
+
+1. **Quote** (`POST /api/cashout {action:"quote"}`, SEP-10 session): Gaian `parseQr` decodes who the QR pays
+   (the sandbox PIX code reads `FULANO DE TAL`, São Paulo) and `quote` prices it in USDC on Stellar (`chainId` 148).
+   The answer is the treasury's Stellar address (from Fystack `GET /wallets/{id}/deposit-address`), a one-time
+   `tq-…` memo and the USDC to send (Gaian's quote plus 1% for the minutes until payout).
+2. **Deposit**: the wallet pays the treasury with that memo. On settle the server checks the payment on Horizon
+   (sender, receiver, asset, amount, memo) and looks for Fystack's own record of it
+   (`GET /workspaces/{ws}/transactions?direction=in&search={hash}`, or the `deposit.confirmed` webhook).
+3. **Payout**: the anchor's hot account opens a Gaian order for the QR, signs the XDR Gaian returns (memo
+   included), submits it, and calls `verify` until Gaian reports `completed`.
+4. **Refill**: the server asks Fystack to move the same USDC from the treasury to the hot account
+   (`POST /wallets/{id}/request-withdrawal`, idempotency key derived from the memo, so a retried settle cannot
+   refill twice). Fystack's policy **Titian anchor refills** decides it:
+   - ALLOW: the anchor's API key, USDC, to the hot account, at most 25 USDC;
+   - DENY: the anchor's API key sending treasury money to any other address;
+   - DENY: more than 200 USDC out of the treasury in 24 hours.
+   Anything the policy does not allow waits for the approval group (threshold 1), and stays on hold in the
+   treasury until then. A leaked anchor API key can therefore only top up the anchor's own account, in small steps.
+
+What else is Fystack's here: the treasury is an MPC wallet created through the API (`POST /wallets`,
+`wallet_type: mpc`, Stellar testnet); its USDC trustline was opened by an MPC-signed `PUT /wallets/{id}/asset/{asset}`
+([`127e5dcd…`](https://stellar.expert/explorer/testnet/tx/127e5dcd648d669994fc5190b5fbfc8f371befe424134e72ffcfbc77248ee73d));
+every API call is signed with an Ed25519 client key (`ACCESS-SIGN` over `method/path/timestamp/body`);
+[`/api/fystack`](web/src/app/api/fystack/route.ts) receives the workspace's webhooks and verifies each against the
+workspace's Ed25519 verification key before recording it (deduplicated by `idempotency_key`);
+[`/api/treasury`](https://titian-six.vercel.app/api/treasury) shows the treasury's balances, on-hold amounts, policy,
+last movements and Gaian's reference rates for its nine markets (IDR, VND, PHP, BRL, THB, ARS, PEN, BOB, COP).
+Tests for both signing schemes and the webhook check: [`web/test/partners.test.ts`](web/test/partners.test.ts).
+The journey runs in [live CI](.github/workflows/live.yml) as [`web/scripts/cashout-wallet.ts`](web/scripts/cashout-wallet.ts).
+
+One run, 2026-12-20: 4.8388440 USDC into the treasury
+([`9e01e141…`](https://stellar.expert/explorer/testnet/tx/9e01e14157b21e542319b27ac692f7d721e060109f21035a64c5d95f131f50cc)),
+the anchor paid the 25 BRL PIX code with 4.7909346 USDC
+([`b5dd2c91…`](https://stellar.expert/explorer/testnet/tx/b5dd2c91cdd136ba4d04d17930b1fd7ee4cb3290ff78b5b7f3c8101bccfc75af)),
+Gaian `completed`, and the refill request went to the approval group (the policy itself was still awaiting its
+first approval). **Simulated:** Gaian's sandbox fakes the PIX payout and KYC; Fystack's sandbox is a test
+environment. Gaian's direct bank transfer payouts are production-only, so QR codes are the payout here.
 
 ## What is real and what is simulated
 

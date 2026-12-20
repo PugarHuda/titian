@@ -1,0 +1,36 @@
+// The Fystack and Gaian signing schemes, and the Fystack webhook check, against fresh keys.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { generateKeyPairSync, sign as edSign } from "node:crypto";
+
+const { canonicalFy, canonicalJson, signFy, webhookValid } = await import("../src/lib/fystack.ts");
+const { sign: gaianSign } = await import("../src/lib/gaian.ts");
+
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const pubHex = (publicKey.export({ type: "spki", format: "der" }) as Buffer).subarray(12).toString("hex");
+
+test("Fystack request signature is Ed25519 over the canonical string", () => {
+  const msg = canonicalFy("POST", "/api/v1/wallets", "1700000000", '{"a":1}');
+  assert.equal(msg, 'method=POST&path=/api/v1/wallets&timestamp=1700000000&body={"a":1}');
+  const sig = Buffer.from(signFy(pem, msg), "base64");
+  assert.equal(sig.length, 64);
+});
+
+test("Fystack webhook: valid signature passes, any change fails", () => {
+  const event = { event: "deposit.confirmed", payload: { tx_hash: "ab", amount: "5", nested: { z: 1, a: 2 } } };
+  const sig = edSign(null, Buffer.from(canonicalJson(event)), privateKey).toString("hex");
+  assert.equal(webhookValid(pubHex, event, sig), true);
+  assert.equal(webhookValid(pubHex, { ...event, payload: { ...event.payload, amount: "500" } }, sig), false);
+  assert.equal(webhookValid(pubHex, event, "00".repeat(64)), false);
+  // key order does not matter: the JSON is canonicalized before checking
+  assert.equal(webhookValid(pubHex, { payload: { nested: { a: 2, z: 1 }, amount: "5", tx_hash: "ab" }, event: "deposit.confirmed" }, sig), true);
+});
+
+test("Gaian signature keeps base64 padding and depends on the query", () => {
+  const a = gaianSign("k", "s", "GET", "/api/v2/exchange-rate", "", "1700000000");
+  const b = gaianSign("k", "s", "GET", "/api/v2/exchange-ratecountry=BR", "", "1700000000");
+  assert.match(a, /=$/);
+  assert.doesNotMatch(a, /[+/]/);
+  assert.notEqual(a, b);
+});

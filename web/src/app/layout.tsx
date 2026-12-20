@@ -33,6 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </Link>
           <nav aria-label="Main">
             <Link href="/sell" className="dot" data-i18n="">Sell or cash out</Link>
+            <Link href="/cashout" className="dot" data-i18n="">Pay a QR</Link>
             <Link href="/wallets" className="dot" data-i18n="">Use from a wallet</Link>
             <Link href="/disputes" className="dot" data-i18n="">Disputes</Link>
             <Link href="/receipts" className="dot" data-i18n="">Receipts</Link>

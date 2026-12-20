@@ -40,3 +40,5 @@ jobs:
         run: node scripts/sep24-classic-withdraw.ts https://titian-six.vercel.app
       - name: SEP-6 deposit and withdraw, from a wallet's side
         run: node scripts/sep6-wallet.ts https://titian-six.vercel.app
+      - name: Cash out to a PIX QR through the Fystack treasury and Gaian
+        run: node scripts/cashout-wallet.ts https://titian-six.vercel.app

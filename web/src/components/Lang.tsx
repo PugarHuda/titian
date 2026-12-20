@@ -9,6 +9,18 @@ import { useEffect, useSyncExternalStore } from "react";
 type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
+    // cash out to a QR (Fystack + Gaian)
+    "Pay a QR": "Bayar QR", "Fystack treasury + Gaian": "Treasury Fystack + Gaian", "Pay any QR code with your USDC": "Bayar QR apa pun dengan USDC-mu",
+    cashoutLede: "Tempel kode PIX atau VietQR. Gaian membaca dan menghitung harganya; kamu mengirim USDC ke treasury anchor, wallet MPC Fystack yang kuncinya tidak pernah ada di satu tempat. Anchor lalu membayar QR itu lewat Gaian, dan treasury mengisi ulang anchor hanya sejauh kebijakan tertulisnya mengizinkan: isi ulang kecil ke akun anchor sendiri lolos otomatis, sisanya menunggu grup persetujuan.",
+    "Pay a QR code with USDC": "Bayar kode QR dengan USDC", Country: "Negara", "Pay from my wallet": "Bayar dari wallet-ku",
+    "QR code text (empty: {s})": "Teks kode QR (kosong: {s})", "Amount in {c} (empty: the sample amount)": "Jumlah dalam {c} (kosong: jumlah contoh)",
+    "Funding a test wallet with 20 USDC…": "Mengisi wallet uji dengan 20 USDC…", "Signing in with SEP-10…": "Masuk dengan SEP-10…",
+    "Gaian is reading the QR code and pricing it…": "Gaian membaca kode QR dan menghitung harganya…", "Sending {n} USDC to the Fystack treasury…": "Mengirim {n} USDC ke treasury Fystack…",
+    "The anchor is paying the QR through Gaian…": "Anchor membayar QR lewat Gaian…", "Quote (Gaian)": "Penawaran (Gaian)", "Into the treasury (Fystack MPC)": "Masuk treasury (Fystack MPC)",
+    "Paid out (Gaian)": "Dibayarkan (Gaian)", "Treasury refill (Fystack policy)": "Isi ulang treasury (kebijakan Fystack)", "approved by policy": "disetujui kebijakan",
+    "The anchor's treasury": "Treasury anchor", "Loading the Fystack treasury…": "Memuat treasury Fystack…", "held for refills awaiting approval": "ditahan untuk isi ulang yang menunggu persetujuan",
+    Policy: "Kebijakan", "Last movements": "Pergerakan terakhir", "Gaian reference rates (per USDC)": "Kurs acuan Gaian (per USDC)", "valid QR": "QR valid",
+    "Into the treasury (Fystack)": "Masuk treasury (Fystack)", "Cash out to a QR (Fystack + Gaian)": "Cairkan ke QR (Fystack + Gaian)",
     // judge mode
     "Run the whole tour": "Jalankan seluruh tur", "Run it again": "Jalankan lagi", "Running on testnet…": "Berjalan di testnet…",
     Dispute: "Sengketa", Juror: "Juri", "Cash out (SEP-6)": "Cairkan (SEP-6)", "Pay a PIX QR (Gaian)": "Bayar QR PIX (Gaian)",
@@ -46,7 +58,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Withdraw USDC (SEP-24)": "Tarik USDC (SEP-24)", "Withdraw USDC": "Tarik USDC",
     "Cash out to your bank, from any wallet": "Cairkan ke rekening bankmu, dari wallet apa pun", "Cash out to your bank": "Cairkan ke rekening bankmu",
     withdrawLede: "Wallet Stellar yang mendukung SEP-24 membuka halaman ini saat kamu menarik USDC lewat titian-six.vercel.app. USDC-mu menjadi penawaran pencairan di escrow; pembeli lokal membayar ke rekeningmu, membuktikannya, lalu mengambil USDC itu. Tidak ada yang memegang USDC-mu di tengah jalan.",
-    "Try a withdrawal without a wallet": "Coba penarikan tanpa wallet", "Try it with a test wallet": "Coba dengan wallet uji",
+    "Try a withdrawal without a wallet": "Coba penarikan tanpa wallet",
     "This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.": "Halaman ini berperan sebagai wallet: membuat akun testnet berisi dana, membeli 20 USDC uji di DEX, masuk dengan SEP-10, lalu memulai penarikan SEP-24 sebesar 10 USDC dan membuka halaman yang biasa dibuka wallet.",
     "Sellers and cash-outs": "Penjual dan pencairan", "Lock USDC, get paid in your bank": "Kunci USDC, terima bayaran di rekeningmu",
     sellLede: "Pembeli membayar langsung ke rekeningmu. Kontrak baru melepas USDC-mu setelah memverifikasi bukti bahwa rekeningmu menerima uangnya, atau setelah kamu sendiri yang melepasnya.",
@@ -66,6 +78,14 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
+    // cash out to a QR (Fystack + Gaian)
+    "Pay a QR": "Pagar um QR", "Fystack treasury + Gaian": "Tesouraria Fystack + Gaian", "Pay any QR code with your USDC": "Pague qualquer QR com seu USDC",
+    cashoutLede: "Cole um código PIX ou VietQR. A Gaian lê e cota; você envia o USDC para a tesouraria da âncora, uma carteira MPC da Fystack cuja chave nunca fica num só lugar. A âncora paga o QR pela Gaian, e a tesouraria repõe a âncora só até onde a política escrita permite: reposições pequenas para a própria conta da âncora passam sozinhas, o resto espera o grupo de aprovação.",
+    "Pay a QR code with USDC": "Pagar um QR com USDC", Country: "País", "Pay from my wallet": "Pagar da minha carteira",
+    "QR code text (empty: {s})": "Texto do QR (vazio: {s})", "Amount in {c} (empty: the sample amount)": "Valor em {c} (vazio: o valor de exemplo)",
+    "Quote (Gaian)": "Cotação (Gaian)", "Into the treasury (Fystack MPC)": "Na tesouraria (Fystack MPC)", "Paid out (Gaian)": "Pago (Gaian)",
+    "Treasury refill (Fystack policy)": "Reposição da tesouraria (política Fystack)", "approved by policy": "aprovada pela política", "The anchor's treasury": "A tesouraria da âncora",
+    Policy: "Política", "Last movements": "Últimos movimentos", "Gaian reference rates (per USDC)": "Taxas de referência Gaian (por USDC)",
     // judge mode
     "Run the whole tour": "Rodar o tour completo", "Run it again": "Rodar de novo", "Running on testnet…": "Rodando na testnet…",
     Dispute: "Disputa", Juror: "Jurado", "Cash out (SEP-6)": "Sacar (SEP-6)", "Pay a PIX QR (Gaian)": "Pagar um QR PIX (Gaian)",
@@ -100,7 +120,7 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Withdraw USDC (SEP-24)": "Sacar USDC (SEP-24)", "Withdraw USDC": "Sacar USDC",
     "Cash out to your bank, from any wallet": "Saque para sua conta, de qualquer carteira", "Cash out to your bank": "Saque para sua conta",
     withdrawLede: "Uma carteira Stellar com SEP-24 abre esta página quando você saca USDC por titian-six.vercel.app. Seu USDC vira uma oferta de saque no escrow; um comprador local paga na sua conta, prova e leva o USDC. Ninguém guarda seu USDC no meio do caminho.",
-    "Try a withdrawal without a wallet": "Teste um saque sem carteira", "Try it with a test wallet": "Testar com uma carteira de teste",
+    "Try a withdrawal without a wallet": "Teste um saque sem carteira",
     "This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.": "Esta página faz o papel da carteira: cria uma conta de testnet com fundos, compra 20 USDC de teste na DEX, entra com SEP-10, inicia um saque SEP-24 de 10 USDC e abre a mesma página que uma carteira abriria.",
     "Sellers and cash-outs": "Vendedores e saques", "Lock USDC, get paid in your bank": "Trave USDC, receba na sua conta",
     sellLede: "Compradores pagam direto na sua conta. O contrato só libera seu USDC depois de verificar uma prova de que sua conta recebeu o dinheiro, ou depois que você mesmo libera.",

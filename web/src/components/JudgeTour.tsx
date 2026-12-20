@@ -1,7 +1,7 @@
 "use client";
 // The whole product in one run, for a judge with two minutes: a test wallet buys USDC with a
 // bank-transfer proof, tries five ways to cheat the contract, opens a dispute, and cashes out
-// through SEP-6. Every step calls the same public endpoints a wallet or the app uses, and
+// through SEP-6, Gaian and the anchor's Fystack treasury. Every step calls the same public endpoints a wallet or the app uses, and
 // links what it did on-chain.
 import { useState } from "react";
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
@@ -37,12 +37,12 @@ export function JudgeTour() {
       if (!(await fetch(`https://friendbot.stellar.org?addr=${kp.publicKey()}`)).ok) throw new Error("Friendbot did not fund the account, try again");
       const setup = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
         .addOperation(Operation.changeTrust({ asset: usdc }))
-        .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "500", destination: kp.publicKey(), destAsset: usdc, destAmount: "10" }))
+        .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "500", destination: kp.publicKey(), destAsset: usdc, destAmount: "20" }))
         .setTimeout(120).build();
       setup.sign(kp);
       await h.submitTransaction(setup);
       const jwt = await signIn(kp.publicKey(), async (xdr) => { const t = TransactionBuilder.fromXDR(xdr, PASSPHRASE); t.sign(kp); return t.toXDR(); });
-      add({ title: "Test wallet", text: `${kp.publicKey().slice(0, 6)}… funded, 10 test USDC from the DEX, signed in with SEP-10.`, ok: true, link: [`${EXPERT}/account/${kp.publicKey()}`, "account"] });
+      add({ title: "Test wallet", text: `${kp.publicKey().slice(0, 6)}… funded, 20 test USDC from the DEX, signed in with SEP-10.`, ok: true, link: [`${EXPERT}/account/${kp.publicKey()}`, "account"] });
 
       // 2. reserve a seller's USDC
       const { offers, jurorStake = 10, pool = [] } = await fetch("/api/offers").then((r) => r.json()) as Offers;
@@ -98,6 +98,25 @@ export function JudgeTour() {
         const sent = await h.submitTransaction(gt);
         const st = await post<{ statusLabel: string }>("/api/gaian", { action: "settle", orderId: g.orderId, hash: sent.hash });
         add({ title: "Pay a PIX QR (Gaian)", text: `${g.usdc} USDC paid a ${g.fiat} ${g.fiatCurrency} PIX code through Gaian's sandbox (payout simulated): ${st.statusLabel}.`, ok: st.statusLabel === "completed", link: [`${EXPERT}/tx/${sent.hash}`, "payment"] });
+      }
+
+      // 9. the anchor's way: the USDC goes into Fystack MPC custody, the anchor pays the QR
+      //    through Gaian, and Fystack's policy decides the treasury's refill of the anchor
+      const q = await fetch("/api/cashout", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "quote", country: "BR" }) }).then((r) => r.json());
+      if (q.error) {
+        add({ title: "Cash out to a QR (Fystack + Gaian)", text: `Not run: ${q.error}`, ok: undefined });
+      } else {
+        const dep = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+          .addOperation(Operation.payment({ destination: q.to, asset: usdc, amount: q.usdc }))
+          .addMemo(Memo.text(q.memo))
+          .setTimeout(60).build();
+        dep.sign(kp);
+        const d = await h.submitTransaction(dep);
+        add({ title: "Into the treasury (Fystack)", text: `${q.usdc} USDC sent to the anchor's Fystack MPC wallet ${q.to.slice(0, 6)}… with memo ${q.memo}, for a ${q.fiat} ${q.fiatCurrency} PIX code.`, ok: true, link: [`${EXPERT}/tx/${d.hash}`, "deposit"] });
+        const c = await post<{ deposit: { status: string }; payment: string; gaian: { statusLabel: string }; usdc: string; refill: { status: string; auto_approved?: boolean; error?: string } }>("/api/cashout", { action: "settle", memo: q.memo, hash: d.hash });
+        add({ title: "Paid out (Gaian)", text: `Fystack credited the deposit (${c.deposit.status}); the anchor paid the PIX code with ${c.usdc} USDC through Gaian: ${c.gaian.statusLabel}.`, ok: c.gaian.statusLabel === "completed", link: [`${EXPERT}/tx/${c.payment}`, "payment"] });
+        const rf = c.refill;
+        add({ title: "Treasury refill (Fystack policy)", text: rf.error ? `Refused by policy: ${rf.error}` : rf.auto_approved ? `The treasury refilled the anchor by ${c.usdc} USDC on its own: the policy allows small refills to the anchor's account (${rf.status.toLowerCase()}).` : `Refill of ${c.usdc} USDC is ${rf.status.replaceAll("_", " ").toLowerCase()}: Fystack waits for the approval group before treasury money moves.`, ok: !rf.error, link: ["/api/treasury", "treasury"] });
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

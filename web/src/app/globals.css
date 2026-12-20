@@ -247,7 +247,7 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
 .field { display: grid; gap: 6px; margin-top: 16px; }
 .field label { font-size: 0.86rem; color: #c9cdcb; }
-.field input, .field select {
+.field input, .field select, .field textarea {
   font: inherit; font-size: 1rem; color: #f1f2ef; background: var(--panel-2); border: 1px solid #3a3e3d; border-radius: 4px; padding: 11px 12px;
 }
 .field .hint { font-size: 0.8rem; color: #9ba19f; }

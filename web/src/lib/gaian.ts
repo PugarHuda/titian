@@ -21,11 +21,12 @@ export const canonical = (data?: Record<string, unknown>) =>
 export const sign = (key: string, secret: string, method: string, path: string, body: string, ts: string) =>
   createHmac("sha256", secret).update(key + method + path + "" + body + ts).digest("base64").replace(/\+/g, "-").replace(/\//g, "_");
 
-async function call<T>(method: "GET" | "POST", path: string, data?: Record<string, unknown>, extra: Record<string, string> = {}): Promise<T> {
+export async function call<T>(method: "GET" | "POST", path: string, data?: Record<string, unknown>, extra: Record<string, string> = {}): Promise<T> {
   const key = process.env.GAIAN_KEY!, secret = process.env.GAIAN_SECRET!;
   const body = canonical(data);
   const ts = Math.floor(Date.now() / 1000).toString();
-  const sig = sign(key, secret, method, path, body, ts);
+  const [p, query = ""] = path.split("?"); // the raw query, without "?", is signed after the path
+  const sig = sign(key, secret, method, p + query, body, ts);
   const r = await fetch(BASE + path, {
     method,
     headers: { "content-type": "application/json", "X-Gaian-Key": key, "X-Gaian-Timestamp": ts, "X-Gaian-Signature": sig, "X-Request-ID": randomUUID(), ...extra },
@@ -39,7 +40,7 @@ async function call<T>(method: "GET" | "POST", path: string, data?: Record<strin
 
 /** One Gaian user per Stellar account, with its wallet linked. In the sandbox it gets Gaian's test
  *  KYC so a judge can pay at once; in production the user goes through Gaian's hosted KYC link. */
-async function userFor(account: string, country: string): Promise<string> {
+export async function userFor(account: string, country: string): Promise<string> {
   const k = `titian:gaian:user:${account}`;
   const cached = (await kv([["GET", k]]))?.[0];
   if (typeof cached === "string") return cached;
@@ -57,7 +58,7 @@ async function userFor(account: string, country: string): Promise<string> {
 }
 
 type Market = { status: string; rejectReason?: string };
-async function waitApproved(userId: string, country: string) {
+export async function waitApproved(userId: string, country: string) {
   for (let n = 0; n < 15; n++) {
     // { markets: { BR: { status }, VN: …, … } }: keyed by country
     const { markets } = await call<{ markets: Record<string, Market> }>("GET", `/api/v2/users/${userId}/markets`);
@@ -94,3 +95,19 @@ export async function settleQr(orderId: string, transactionHash: string) {
   }
   return last;
 }
+
+/** Who a QR pays, before any money moves: Gaian decodes the merchant or person behind it. */
+export const parseQr = (qrString: string, country: string, userId?: string) =>
+  call<Record<string, unknown>>("POST", "/api/v2/parseQr", { qrString, country, ...(userId ? { userId } : {}) });
+
+/** Gaian's indicative fiat-per-USDC rate for each market (VN, PH, BR, TH, AR, PE, ID, CO). */
+export async function gaianRates(): Promise<Record<string, { fiat: string; rate: number; at: string }>> {
+  const d = await call<{ rates: { country: string; fiatCurrency: string; exchangeRate: string; capturedAt: string }[] }>("GET", "/api/v2/exchange-rate");
+  return Object.fromEntries((d.rates ?? []).map((x) => [x.country, { fiat: x.fiatCurrency, rate: Number(x.exchangeRate), at: x.capturedAt }]));
+}
+
+/** What a user may still spend today, per market. */
+export const limitsOf = (userId: string) => call<Record<string, unknown>>("GET", `/api/v2/limits/user?userId=${encodeURIComponent(userId)}`);
+
+/** A user's Gaian orders, newest first. */
+export const ordersOf = (userId: string) => call<unknown>("GET", `/api/v2/users/${encodeURIComponent(userId)}/orders`);
