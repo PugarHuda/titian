@@ -11,7 +11,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 - Demo video (3:36): https://youtu.be/qOTkGhxQ0Sg
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CCMWRMYDZAMDEZMYLXJYZCIGBGJWVQO5YT2K53EFVD5RYUEERUHVVQNF`](https://stellar.expert/explorer/testnet/contract/CCMWRMYDZAMDEZMYLXJYZCIGBGJWVQO5YT2K53EFVD5RYUEERUHVVQNF)
+- Escrow contract: [`CDLUXGGLEWC6Z6OQYRYZIM4ENG4NAU4KXGTWUZUT3K32NOTHGRNQJTZK`](https://stellar.expert/explorer/testnet/contract/CDLUXGGLEWC6Z6OQYRYZIM4ENG4NAU4KXGTWUZUT3K32NOTHGRNQJTZK)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)

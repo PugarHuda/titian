@@ -36,7 +36,11 @@ export async function reserve(recipient: string, offerId: number, amount: bigint
 export async function intentView(intentId: number) {
   const c = await readClient();
   const i = (await c.intent({ intent_id: BigInt(intentId) })).result;
-  const o = (await c.offer({ offer_id: i.offer_id })).result;
+  const [o, until, window] = await Promise.all([
+    c.offer({ offer_id: i.offer_id }).then((r) => r.result),
+    c.claimed_until({ intent_id: BigInt(intentId) }).then((r) => r.result),
+    c.optimistic_window({ offer_id: i.offer_id }).then((r) => r.result),
+  ]);
   const rail = RAILS[o.provider] ?? { label: o.provider, decimals: 2, hint: "" };
   return {
     intentId,
@@ -54,6 +58,9 @@ export async function intentView(intentId: number) {
     created: Number(i.created),
     expires: Number(i.expires),
     disputed: Boolean(i.disputed),
+    // optimistic offers: how long the seller has to object to "I paid", and when that ends
+    optimistic: window == null ? null : Number(window),
+    claimedUntil: until == null ? null : Number(until),
     // remittance: the currency the recipient is paid out in, if this order is one
     onward: i.onward?.[0] ? (i.onward[0].currency as string) : null,
     sep24Ref: i.sep24_ref ? Buffer.from(i.sep24_ref).toString("hex") : null,
@@ -88,6 +95,20 @@ export async function dispute(intentId: number) {
   return sent.sendTransactionResponse?.hash;
 }
 
+/** The buyer says they paid, on an optimistic offer (the anchor is the intent's caller). */
+export async function claimPaid(intentId: number) {
+  const c = await keyClient(process.env.ANCHOR_SECRET!);
+  const sent = await (await c.claim_paid({ by: anchorKeypair().publicKey(), intent_id: BigInt(intentId) })).signAndSend();
+  return sent.sendTransactionResponse?.hash;
+}
+
+/** Releases a claimed intent whose objection window passed. Permissionless; the anchor pays the fee. */
+export async function finalize(intentId: number) {
+  const c = await keyClient(process.env.ANCHOR_SECRET!);
+  const sent = await (await c.finalize({ intent_id: BigInt(intentId) })).signAndSend();
+  return sent.sendTransactionResponse?.hash;
+}
+
 /** Cancels an intent (the anchor is its caller, and anyone may cancel after expiry). */
 export async function cancel(intentId: number) {
   const c = await keyClient(process.env.ANCHOR_SECRET!);
@@ -114,6 +135,8 @@ export function contractError(e: unknown): string {
     "22": "that is above this account's limit: each completed purchase raises it", "23": "only the buyer or seller can dispute this order", "24": "this order is in dispute: the panel decides it",
     "25": "this order is not in dispute", "26": "fee above the 1% cap",
     "27": "outside this seller's order size", "28": "you already voted on this dispute", "29": "only members drawn for this dispute can vote", "30": "an order is still open on this offer", "31": "three of your orders expired unpaid today: you can order again 24 hours after the last one", "32": "this offer is paused or closed", "33": "the juror stake is too low", "34": "you sit on an open dispute or joined less than an hour ago: try again later", "35": "the juror pool is full: stake at least 10% more than its lowest juror", "36": "this escrow already has terms registered", "37": "this escrow is already paid",
+    "38": "this offer needs a proof: \"I paid\" alone is not accepted", "39": "the buyer said they paid: the seller disputes it or it releases after the window",
+    "40": "this payee already has five open orders: try again in a few minutes",
   };
   return code ? `contract rejected: ${names[code] ?? `error #${code}`}` : m.slice(0, 300);
 }

@@ -33,7 +33,7 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
     const r = await fetch("/api/escrow", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "prove", escrow, seller, token }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
-    if (j.frozen) setErr("Proven on Titian. The escrow was frozen, so the arbiter now sends it to you."); else setDone(j);
+    setDone(j);
     load();
   });
   const tx = (h?: string, label = "tx") => h && <a href={`${EXPERT}/tx/${h}`} target="_blank" rel="noreferrer">{label}</a>;
@@ -96,17 +96,17 @@ export function EscrowView({ escrow, seller }: { escrow: string; seller: string 
       {!v.released && !v.disputed && !v.titian?.paid && v.refundableAt && Date.now() / 1000 > v.refundableAt && !token && (
         <button type="button" className="btn ghost mt" disabled={!!busy} onClick={connect}>Seller: sign in to reclaim an unpaid escrow</button>
       )}
-      {!v.released && !v.disputed && !v.titian?.paid && v.refundableAt && Date.now() / 1000 > v.refundableAt && token && (
+      {!v.released && !v.titian?.paid && v.refundableAt && Date.now() / 1000 > v.refundableAt && token && (
         <button type="button" className="btn ghost mt" disabled={!!busy} onClick={() => step("refund", async () => {
           const r = await fetch("/api/escrow", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "refund", escrow, seller, token }) });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error);
           load();
         })}>
-          {busy === "refund" ? "Freezing…" : "Unpaid for 24 hours: freeze it for the arbiter to return to the seller"}
+          {busy === "refund" ? "Refunding…" : "Unpaid for 24 hours: refund it to the seller"}
         </button>
       )}
-      {v.disputed && !v.released && <p className="note">Frozen after 24 hours unpaid. The arbiter sends it to the buyer if a transfer is proven on Titian, otherwise back to the seller.</p>}
+      {v.disputed && !v.released && <p className="note">Frozen for a refund. No key decides it: the Titian contract is the dispute resolver, and its rule sends the escrow to the buyer if a transfer is proven on Titian, otherwise back to the seller.</p>}
       {err && <p className="err" role="alert">{err}</p>}
     </section>
   );

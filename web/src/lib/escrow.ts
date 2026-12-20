@@ -2,18 +2,18 @@
 // rail, buyer signed in) and the Reclaim callback (real rails).
 import { Keypair } from "@stellar/stellar-sdk";
 import { anchorKeypair } from "./anchor.ts";
-import { RAILS, USDC_ISSUER, fmtFiat } from "./config.ts";
+import { CONTRACT_ID, RAILS, USDC_ISSUER, fmtFiat } from "./config.ts";
 import { signDemoClaim, type ProofArg } from "./demoAttest.ts";
 import { keyClient, readClient } from "./ramp.ts";
 import { payeeHash } from "./seal.ts";
-import { escrowState, parseTerms, releaseEscrow } from "./tw.ts";
+import { engagementOf, escrowState, parseTerms, releaseEscrow } from "./tw.ts";
 
 type Terms = { payee_hash: Buffer; currency: string; fiat_due: bigint; spec: { provider_hash: Buffer } };
 type Roles = { approver?: string; serviceProvider?: string; platformAddress?: string; releaseSigner?: string; disputeResolver?: string; receiver?: string };
-type TwState = { description?: string; amount?: number; balance?: number; platformFee?: number; roles?: Roles; trustline?: { address?: string }; milestones?: unknown[] };
+type TwState = { signer?: string; engagementId?: string; description?: string; amount?: number; balance?: number; platformFee?: number; roles?: Roles; trustline?: { address?: string }; milestones?: unknown[] };
 
-/** The Titian arbiter (first of the panel), the escrow's dispute resolver. */
-export const arbiterOf = async (): Promise<string> => (await (await readClient()).config()).result.arbiters[0];
+/** The escrow's dispute resolver: the Titian contract itself, which settles by rule (resolve_escrow), not a key. */
+export const arbiterOf = async (): Promise<string> => CONTRACT_ID;
 
 /**
  * What the buyer reads on Trustless Work must be what the Titian contract will check: the same
@@ -33,7 +33,7 @@ export function consistency(st: TwState, t: Terms | null, arbiter: string) {
     // asset, a friendly dispute resolver or extra milestones: only Titian's standard escrow passes
     asset: st.trustline?.address === USDC_ISSUER,
     roles: r.approver === a && r.serviceProvider === a && r.platformAddress === a && r.releaseSigner === a && r.disputeResolver === arbiter
-      && Number(st.platformFee) <= 0.25 && st.milestones?.length === 1,
+      && st.engagementId === engagementOf(st.signer ?? "") && Number(st.platformFee) <= 0.25 && st.milestones?.length === 1,
     registered: !!t,
     payee: !!(t && d && payeeHash(d.payee).equals(Buffer.from(t.payee_hash))),
     amount: !!(t && d && d.fiat === fmtFiat(t.fiat_due) && d.currency === t.currency),
@@ -84,8 +84,15 @@ export async function settleEscrow(escrow: string, o: { receiver?: string; proof
     const tx = await (await keyClient(process.env.ANCHOR_SECRET!)).prove_escrow({ seller, escrow, p });
     proveTx = (await tx.signAndSend()).sendTransactionResponse?.hash;
   }
-  // frozen (unpaid for 24h): the proof is on record now, and the arbiter sends the escrow to the buyer
-  if (st.flags?.disputed) return { escrow, proveTx, frozen: true };
+  // frozen (the seller asked for a refund): the proof is on record now, so the contract's rule
+  // sends the escrow to the buyer
+  if (st.flags?.disputed) return { escrow, proveTx, resolveTx: await resolveByContract(seller, escrow) };
   const rel = await releaseEscrow(escrow, anchor, `Titian verified the bank transfer on-chain${proveTx ? `: tx ${proveTx}` : ""}`);
   return { escrow, proveTx, ...rel };
+}
+
+/** Asks the Titian contract to settle a disputed escrow by its rule. Permissionless; the anchor pays the fee. */
+export async function resolveByContract(seller: string, escrow: string) {
+  const tx = await (await keyClient(process.env.ANCHOR_SECRET!)).resolve_escrow({ seller, escrow });
+  return (await tx.signAndSend()).sendTransactionResponse?.hash;
 }

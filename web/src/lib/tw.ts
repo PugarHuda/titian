@@ -47,9 +47,12 @@ export const payeeFromTerms = (t: string) => parseTerms(t)?.payee ?? null;
  * anchor holds approver, service-provider and release-signer roles and acts only after the
  * Titian contract has verified the buyer's bank-transfer proof; the arbiter resolves disputes.
  */
+export const engagementOf = (seller: string) => `titian:${seller}`;
+
 export const deployPayload = (o: { seller: string; anchor: string; arbiter: string; buyer: string; usdc: number; title: string; terms: string }) => ({
   signer: o.seller,
-  engagementId: `titian-${Date.now()}`,
+  // names the seller: the Titian contract refunds an unpaid escrow only to the seller named here
+  engagementId: engagementOf(o.seller),
   title: o.title,
   description: o.terms,
   roles: { approver: o.anchor, serviceProvider: o.anchor, platformAddress: o.anchor, releaseSigner: o.anchor, disputeResolver: o.arbiter, receiver: o.buyer },

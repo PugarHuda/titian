@@ -21,6 +21,9 @@ export async function GET(req: Request) {
   const reps = Object.fromEntries(
     await Promise.all([...new Set(offers.map((o) => o.seller))].map(async (s) => [s, (await c.reputation({ seller: s })).result])),
   );
+  const optimistic = Object.fromEntries(
+    await Promise.all(offers.map(async (o) => [o.id, (await c.optimistic_window({ offer_id: BigInt(o.id) })).result ?? null])),
+  );
   return json({
     feeBps: Number(cfg.fee_bps),
     bondBps: Number(cfg.bond_bps),
@@ -47,6 +50,8 @@ export async function GET(req: Request) {
       paused: o.paused,
       sold: Number(o.sold) / 1e7,
       expires: Number(o.expires),
+      // seconds the seller gives themselves to object to an unproven "I paid"; null = proof only
+      optimistic: optimistic[o.id] == null ? null : Number(optimistic[o.id]),
       fills: reps[o.seller]?.fills ?? 0,
       volume: Number(reps[o.seller]?.volume ?? 0) / 1e7,
       // average minutes from reservation to release, and disputes the panel ruled against them

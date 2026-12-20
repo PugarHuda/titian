@@ -17,6 +17,7 @@ type OfferRow = {
 type Intent = {
   intentId: number; fiatDue: string; currency: string; payee: string; provider: string; rail: string;
   amount: string; fee: string; expires: number; disputed: boolean; onward: string | null; seller: string; hash?: string; resumed?: boolean;
+  optimistic?: number | null; claimedUntil?: number | null;
 };
 type Evidence = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] } };
 
@@ -94,7 +95,7 @@ export function BuyFlow({
   const [limit, setLimit] = useState<number | null>(null);
   const [intent, setIntent] = useState<Intent | null>(null);
   const [step, setStep] = useState(0); // 0 choose, 1 pay, 3 dispute, 4 done
-  const [busy, setBusy] = useState<false | "reserve" | "prove" | "dispute">(false);
+  const [busy, setBusy] = useState<false | "reserve" | "prove" | "dispute" | "claim">(false);
   const [making, setMaking] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState<{ hash?: string; context?: string } | null>(null);
@@ -253,6 +254,18 @@ export function BuyFlow({
       setIntent({ ...intent, disputed: true });
       setStep(3);
       watchUntilSettled(intent.intentId);
+    } catch (e) { setErr((e as Error).message); }
+    setBusy(false);
+  }
+
+  // optimistic offers: "I paid" starts the seller's window to object; after it anyone releases
+  async function claim(action: "claim" | "finalize") {
+    if (!intent) return;
+    setBusy("claim"); setErr("");
+    try {
+      const r = await post<{ claimedUntil?: number }>("/api/claim", { token: session, intentId: intent.intentId, action });
+      if (action === "claim") setIntent({ ...intent, claimedUntil: r.claimedUntil ?? null });
+      else watchUntilSettled(intent.intentId);
     } catch (e) { setErr((e as Error).message); }
     setBusy(false);
   }
@@ -485,6 +498,23 @@ export function BuyFlow({
                 <button className="btn light wide" disabled={!!busy} onClick={proveReclaim}>
                   {busy === "prove" ? t("Waiting for your Reclaim proof…") : t("I've paid: prove it with Reclaim")}
                 </button>
+              )}
+              {step === 1 && session && intent.optimistic && !intent.claimedUntil && (
+                <button type="button" className="btn ghost wide mt" disabled={!!busy} onClick={() => claim("claim")}>
+                  {busy === "claim" ? t("Recording…") : `I paid: release it unless the seller objects within ${intent.optimistic / 3600} h`}
+                </button>
+              )}
+              {step === 1 && intent.claimedUntil && (
+                now < intent.claimedUntil ? (
+                  <p className="note">
+                    You said you paid. The seller can dispute it until {new Date(intent.claimedUntil * 1000).toLocaleString()}; if they
+                    do not, the USDC is yours and anyone can release it.
+                  </p>
+                ) : (
+                  <button type="button" className="btn light wide mt" disabled={!!busy} onClick={() => claim("finalize")}>
+                    {busy === "claim" ? t("Releasing…") : "No objection from the seller: release my USDC"}
+                  </button>
+                )
               )}
               {step === 1 && session && (
                 <button type="button" className="linkish" disabled={!!busy} onClick={openDispute}>

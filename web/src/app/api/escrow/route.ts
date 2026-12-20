@@ -9,14 +9,14 @@
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { anchorKeypair, verifyJwt } from "@/lib/anchor";
 import { fmtFiat } from "@/lib/config";
-import { arbiterOf, consistency, railOf, settleEscrow } from "@/lib/escrow";
+import { arbiterOf, consistency, railOf, resolveByContract, settleEscrow } from "@/lib/escrow";
 import { fail, ipOf, isAccount, json, limited } from "@/lib/http";
 import { keyClient, listOffers, readClient, type Offer } from "@/lib/ramp";
 import { contractError, hasUsdcTrustline } from "@/lib/relay";
 import { openPayee, payeeHash } from "@/lib/seal";
 import { build, deployPayload, disputeEscrow, escrowState, fundPayload, openEscrow, payeeFromTerms, submit, termsText } from "@/lib/tw";
 
-/** Unpaid this long, an escrow can be frozen for the arbiter, who can return it to the seller. */
+/** Unpaid this long, an escrow goes back to its seller (the contract enforces the same 24 hours). */
 export const REFUND_AFTER = 24 * 3600;
 const DEMO_MAX = 10; // the demo seller's own wallet funds each demo escrow
 const demoSeller = () => Keypair.fromSecret(process.env.SELLER_EUR_SECRET!);
@@ -82,8 +82,8 @@ export async function POST(req: Request) {
     }
 
     if (b.action === "refund") {
-      // only the seller, and only after 24 hours unpaid. A proof that arrives later is still
-      // recorded on-chain, and the arbiter then sends the escrow to the buyer (tw-resolve.ts).
+      // only the seller, and only after 24 hours unpaid. The Titian contract (the escrow's
+      // dispute resolver) then returns it by rule; a proof recorded first sends it to the buyer.
       const s = verifyJwt(b.token);
       if (!s || s.sub !== b.seller) return fail("sign in as the seller of this escrow", 403);
       if (!isContract(b.escrow) || !isAccount(b.seller)) return fail("pass escrow and seller");
@@ -91,11 +91,13 @@ export async function POST(req: Request) {
       const st = await escrowState(b.escrow);
       const terms = (await (await readClient()).escrow({ seller: b.seller, escrow: b.escrow })).result;
       if (!st || st.signer !== b.seller || !terms) return fail("not a Titian escrow of this seller", 404);
-      if (st.flags?.released || st.flags?.disputed) return fail("already released or frozen");
+      if (st.flags?.released || st.flags?.resolved) return fail("already released or refunded");
       if (terms.paid) return fail("the buyer's transfer is proven: this escrow goes to the buyer");
       if (Date.now() / 1000 < Number(terms.created) + REFUND_AFTER) return fail("the buyer still has time to pay: try again after 24 hours");
-      const d = await disputeEscrow(b.escrow, anchorKeypair());
-      return json({ ok: true, disputeTx: d.hash, next: "the Titian arbiter now returns it to the seller" });
+      // frozen already (an earlier try stopped half way): go straight to the resolution
+      const disputeTx = st.flags?.disputed ? undefined : (await disputeEscrow(b.escrow, anchorKeypair())).hash;
+      const resolveTx = await resolveByContract(b.seller, b.escrow);
+      return json({ ok: true, disputeTx, resolveTx });
     }
 
     const t = verifyJwt(b.token);

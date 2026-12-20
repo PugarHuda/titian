@@ -1,0 +1,10 @@
+{
+ "provider": "http",
+ "parameters": "{\"additionalClientOptions\":{},\"body\":\"\",\"headers\":{\"Sec-Fetch-Mode\":\"same-origin\",\"Sec-Fetch-Site\":\"same-origin\",\"User-Agent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1\"},\"method\":\"GET\",\"responseMatches\":[{\"invert\":false,\"type\":\"regex\",\"value\":\"cardano\\\":{\\\"usd\\\":(?<cardanoPrice>\\\\d*\\\\.*\\\\d*)}\"},{\"invert\":false,\"type\":\"regex\",\"value\":\"solana\\\":{\\\"usd\\\":(?<solanaPrice>\\\\d*\\\\.*\\\\d*)}\"}],\"responseRedactions\":[{\"jsonPath\":\"$.cardano\",\"regex\":\"cardano\\\":{\\\"usd\\\":(.*?)}\",\"xPath\":\"\"},{\"jsonPath\":\"$.solana\",\"regex\":\"solana\\\":{\\\"usd\\\":(.*?)}\",\"xPath\":\"\"}],\"url\":\"https://api.coingecko.com/api/v3/simple/price?ids=cardano,solana&vs_currencies=usd\"}",
+ "context": "{\"contextAddress\":\"0x0\",\"contextMessage\":\"7\",\"extractedParameters\":{\"cardanoPrice\":\"0.131359\",\"solanaPrice\":\"59.3\"},\"providerHash\":\"0xefa9262d005b2ad58292b45f641511b9a78fb03627f8d75320bd0628e548d1fd\"}",
+ "owner": "0xf77835141bf73507150cbe138d5f9e328aee6a63",
+ "timestampS": 1797738960,
+ "epoch": 1,
+ "signature": "0x7885bed9e0a6af3ce5c3378a4c2132c61d63ecb907f537cac2439be2326fb44301a6941b00abaa497fef5e32fba12bc0d30af5d720edbf3f6996221b6059d0a31b",
+ "attestor": "0x244897572368eadf65bfbc5aec98d8e5443a9072"
+}

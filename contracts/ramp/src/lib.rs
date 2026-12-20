@@ -15,13 +15,15 @@
 
 mod oracle;
 mod proof;
+mod tw;
 #[cfg(test)]
 mod test;
 
 use oracle::{Asset, ReflectorClient};
+use tw::TwClient;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
-    Address, Bytes, BytesN, Env, Symbol, Vec,
+    Address, Bytes, BytesN, Env, Map, String, Symbol, Vec,
 };
 
 /// Fixed-point scale for prices: fiat units per 1 USDC, times 10^7.
@@ -29,7 +31,8 @@ pub const PRICE_SCALE: i128 = 10_000_000;
 /// USDC on Stellar has 7 decimals.
 const USDC_UNIT: i128 = 10_000_000;
 const DAY_LEDGERS: u32 = 17_280;
-const TTL_BUMP: u32 = 60 * DAY_LEDGERS;
+// ponytail: 120 days, under testnet's 180-day max, so a demo outlives judging untouched
+const TTL_BUMP: u32 = 120 * DAY_LEDGERS;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -72,6 +75,9 @@ pub enum Error {
     PoolFull = 35,
     EscrowExists = 36,
     EscrowPaid = 37,
+    NotOptimistic = 38,
+    Claimed = 39,
+    PayeeBusy = 40,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -90,6 +96,16 @@ const MAX_STRIKES: u32 = 3;
 const STRIKE_WINDOW: u64 = 86_400;
 /// A remittance's cash-out offer is refundable to the sender by anyone after this.
 const REMIT_TTL: u64 = 2 * 86_400;
+/// An unpaid escrow goes back to its seller after this (same as the app's refund button).
+const ESCROW_REFUND_AFTER: u64 = 86_400;
+/// Bounds of the window a seller gives themselves to dispute an optimistic "I paid".
+const MIN_CLAIM_WINDOW: u64 = 3_600;
+const MAX_CLAIM_WINDOW: u64 = 7 * 86_400;
+/// Open orders that may point at one payee at once: one bank account cannot collect from many
+/// buyers in parallel (the triangulation-fraud pattern of P2P markets).
+const MAX_PAYEE_OPEN: u32 = 5;
+/// Share of each protocol fee kept in the contract as an insurance pool: 20%.
+const INSURANCE_BPS: i128 = 2_000;
 /// Members drawn per dispute.
 const PANEL_SIZE: u32 = 3;
 /// Largest juror pool. A dispute reads and writes every pool juror's entry (see `draw_panel`),
@@ -356,6 +372,38 @@ enum Key {
     Totals,
     /// Payment terms of a Trustless Work escrow, keyed by the seller who funded it.
     Escrow(Address, Address),
+    /// Trustless Work's platform address, passed to escrows when resolving a dispute.
+    TwPlatform,
+    /// Seconds the seller has to dispute an optimistic "I paid" on this offer (opt-in).
+    Optimistic(u64),
+    /// When the buyer said they paid, for intents on optimistic offers.
+    Claimed(u64),
+    /// Open intents per payee hash.
+    PayeeOpen(BytesN<32>),
+    /// USDC held back from fees to cover losses.
+    Insurance,
+}
+
+#[contractevent]
+pub struct EscrowResolved {
+    #[topic]
+    pub escrow: Address,
+    pub to: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct PaymentClaimed {
+    #[topic]
+    pub intent_id: u64,
+    pub by: Address,
+    pub until: u64,
+}
+
+#[contractevent]
+pub struct InsurancePaid {
+    pub to: Address,
+    pub amount: i128,
 }
 
 #[contractevent]
@@ -691,7 +739,12 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
     let c = cfg(env);
     let t = token::Client::new(env, &c.usdc);
     let me = env.current_contract_address();
-    let fee = if i.fee > 0 && matches!(t.try_transfer(&me, &c.fee_to, &i.fee), Ok(Ok(()))) { i.fee } else { 0 };
+    let ins = i.fee * INSURANCE_BPS / 10_000;
+    let fee = if i.fee > 0 && matches!(t.try_transfer(&me, &c.fee_to, &(i.fee - ins)), Ok(Ok(()))) { i.fee } else { 0 };
+    if fee > 0 {
+        let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
+        env.storage().instance().set(&Key::Insurance, &(pool + ins));
+    }
     let mut done = i.clone();
     done.fee = fee;
     set_ref(env, &done, intent_id, RefState::Completed);
@@ -748,6 +801,11 @@ fn unwind(env: &Env, intent_id: u64, i: &Intent, strike_buyer: bool) {
 
 fn close(env: &Env, intent_id: u64, i: &Intent) {
     env.storage().persistent().remove(&Key::Intent(intent_id));
+    env.storage().persistent().remove(&Key::Claimed(intent_id));
+    let o: Offer = load(env, &Key::Offer(i.offer_id));
+    let pk = Key::PayeeOpen(o.payee_hash);
+    let n: u32 = env.storage().persistent().get(&pk).unwrap_or(0);
+    if n <= 1 { env.storage().persistent().remove(&pk) } else { save(env, &pk, &(n - 1)) }
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
     // the case is over however it ended: its jurors are free to leave the pool again
     let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
@@ -1148,6 +1206,12 @@ impl Ramp {
         if env.storage().persistent().has(&open) {
             panic_with_error!(&env, Error::RecipientBusy);
         }
+        let pk = Key::PayeeOpen(o.payee_hash.clone());
+        let busy: u32 = env.storage().persistent().get(&pk).unwrap_or(0);
+        if busy >= MAX_PAYEE_OPEN {
+            panic_with_error!(&env, Error::PayeeBusy);
+        }
+        save(&env, &pk, &(busy + 1));
         let fee = amount * c.fee_bps as i128 / 10_000;
         let intent = Intent { offer_id, caller, recipient: recipient.clone(), amount, fiat_due: due, created: now, expires: now + c.intent_ttl, sep24_ref, fee, disputed: false, onward: Vec::from_iter(&env, onward) };
         save(&env, &Key::Intent(id), &intent);
@@ -1165,11 +1229,67 @@ impl Ramp {
         if i.disputed && env.ledger().timestamp() <= i.expires + DISPUTE_WINDOW {
             panic_with_error!(&env, Error::Disputed);
         }
+        if !i.disputed && env.storage().persistent().has(&Key::Claimed(intent_id)) {
+            panic_with_error!(&env, Error::Claimed);
+        }
         let expired = env.ledger().timestamp() > i.expires;
         if !expired {
             i.caller.require_auth();
         }
         unwind(&env, intent_id, &i, expired);
+    }
+
+    /// The seller opts an offer into optimistic settlement: a buyer who paid on a rail with no
+    /// zkTLS provider yet says so, and unless the seller disputes within `window` seconds,
+    /// anyone may release the USDC (UMA-style assertion; the panel decides a dispute).
+    /// 0 turns it off for new claims.
+    pub fn set_optimistic(env: Env, offer_id: u64, window: u64) {
+        let o: Offer = load(&env, &Key::Offer(offer_id));
+        o.seller.require_auth();
+        let k = Key::Optimistic(offer_id);
+        if window == 0 {
+            env.storage().persistent().remove(&k);
+            return;
+        }
+        if !(MIN_CLAIM_WINDOW..=MAX_CLAIM_WINDOW).contains(&window) {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        save(&env, &k, &window);
+    }
+
+    /// The buyer (or their anchor) says the fiat was sent, on an optimistic offer, before the
+    /// intent expires. From then on only `finalize` or the panel ends the intent.
+    pub fn claim_paid(env: Env, by: Address, intent_id: u64) {
+        by.require_auth();
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        if by != i.recipient && by != i.caller {
+            panic_with_error!(&env, Error::NotParty);
+        }
+        let window: u64 = env.storage().persistent().get(&Key::Optimistic(i.offer_id)).unwrap_or_else(|| panic_with_error!(&env, Error::NotOptimistic));
+        let now = env.ledger().timestamp();
+        if now > i.expires {
+            panic_with_error!(&env, Error::IntentExpired);
+        }
+        let ck = Key::Claimed(intent_id);
+        if i.disputed || env.storage().persistent().has(&ck) {
+            panic_with_error!(&env, Error::Claimed);
+        }
+        // the window is fixed when the claim is made: the seller cannot shorten it afterwards
+        save(&env, &ck, &(now + window));
+        PaymentClaimed { intent_id, by, until: now + window }.publish(&env);
+    }
+
+    /// Releases a claimed intent once its dispute window passed with no dispute. Anyone may call.
+    pub fn finalize(env: Env, intent_id: u64) {
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let until: u64 = env.storage().persistent().get(&Key::Claimed(intent_id)).unwrap_or_else(|| panic_with_error!(&env, Error::NotOptimistic));
+        if i.disputed {
+            panic_with_error!(&env, Error::Disputed);
+        }
+        if env.ledger().timestamp() < until {
+            panic_with_error!(&env, Error::IntentNotExpired);
+        }
+        settle(&env, intent_id, &i, Bytes::from_slice(&env, b"optimistic"), false);
     }
 
     /// The seller confirms the fiat arrived without a proof (e.g. the payment app's proof
@@ -1389,7 +1509,76 @@ impl Ramp {
         EscrowProven { escrow, seller, payment_id: pid }.publish(&env);
     }
 
+    /// Admin: Trustless Work's platform address (their fee receiver), which escrows expect in
+    /// `resolve_dispute`. A wrong value only makes resolution fail; it cannot move funds.
+    pub fn set_tw_platform(env: Env, platform: Address) {
+        cfg(&env).admin.require_auth();
+        env.storage().instance().set(&Key::TwPlatform, &platform);
+    }
+
+    /// Settles a disputed Trustless Work escrow whose dispute resolver is this contract, by
+    /// rule instead of by a key: with a valid payment proof everything goes to the escrow's
+    /// receiver (the buyer); with none after ESCROW_REFUND_AFTER, back to the seller. Anyone
+    /// may call. The seller must be the one the escrow names in its engagement id
+    /// (`titian:<seller>`, fixed at deploy), so look-alike terms cannot collect the refund.
+    pub fn resolve_escrow(env: Env, seller: Address, escrow: Address) {
+        let t: EscrowTerms = load(&env, &Key::Escrow(seller.clone(), escrow.clone()));
+        let tw = TwClient::new(&env, &escrow);
+        let e = tw.get_escrow();
+        let me = env.current_contract_address();
+        if e.roles.dispute_resolver != me || !e.flags.disputed || e.flags.resolved {
+            panic_with_error!(&env, Error::NotDisputed);
+        }
+        let mut eid = [0u8; 63];
+        eid[..7].copy_from_slice(b"titian:");
+        seller.to_string().copy_into_slice(&mut eid[7..]);
+        if e.engagement_id != String::from_bytes(&env, &eid) {
+            panic_with_error!(&env, Error::NotParty);
+        }
+        let c = cfg(&env);
+        if e.trustline.address != c.usdc {
+            panic_with_error!(&env, Error::WrongCurrency);
+        }
+        let to = if t.paid.is_some() {
+            e.roles.receiver
+        } else if env.ledger().timestamp() >= t.created + ESCROW_REFUND_AFTER {
+            seller
+        } else {
+            panic_with_error!(&env, Error::IntentNotExpired)
+        };
+        let amount = token::Client::new(&env, &c.usdc).balance(&escrow);
+        let platform: Address = env.storage().instance().get(&Key::TwPlatform).unwrap_or_else(|| panic_with_error!(&env, Error::NotFound));
+        let mut d = Map::new(&env);
+        d.set(to.clone(), amount);
+        tw.resolve_dispute(&me, &platform, &d);
+        EscrowResolved { escrow, to, amount }.publish(&env);
+    }
+
+    /// Admin pays a loss from the insurance pool (e.g. a buyer the panel wronged). Bounded by
+    /// what the pool holds; every payout is an event.
+    pub fn cover(env: Env, to: Address, amount: i128) {
+        let c = cfg(&env);
+        c.admin.require_auth();
+        let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
+        if amount <= 0 || amount > pool {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        env.storage().instance().set(&Key::Insurance, &(pool - amount));
+        token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &to, &amount);
+        InsurancePaid { to, amount }.publish(&env);
+    }
+
     // ---- views ----
+
+    pub fn insurance(env: Env) -> i128 {
+        env.storage().instance().get(&Key::Insurance).unwrap_or(0)
+    }
+    pub fn claimed_until(env: Env, intent_id: u64) -> Option<u64> {
+        env.storage().persistent().get(&Key::Claimed(intent_id))
+    }
+    pub fn optimistic_window(env: Env, offer_id: u64) -> Option<u64> {
+        env.storage().persistent().get(&Key::Optimistic(offer_id))
+    }
 
     pub fn config(env: Env) -> Config {
         cfg(&env)

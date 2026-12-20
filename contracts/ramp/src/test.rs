@@ -189,7 +189,10 @@ fn happy_path_releases_usdc() {
     let ctx = context(i, "9.30", "seller-wise-42", "EUR", "777", now * 1000);
     t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, now as u32));
     assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT));
-    assert_eq!(t.usdc.balance(&t.admin), 10 * USDC_UNIT - net(10 * USDC_UNIT)); // fee_to = admin
+    // fee_to = admin; 20% of the fee stays in the contract as the insurance pool
+    let fee = 10 * USDC_UNIT - net(10 * USDC_UNIT);
+    assert_eq!(t.usdc.balance(&t.admin), fee - fee / 5);
+    assert_eq!(t.ramp.insurance(), fee / 5);
     let of = t.ramp.offer(&o);
     assert_eq!((of.available, of.locked), (90 * USDC_UNIT, 0));
     assert_eq!(t.ramp.reputation(&t.seller).fills, 1);
@@ -323,12 +326,11 @@ fn expiry_returns_liquidity() {
     assert_eq!(t.usdc.balance(&t.seller), 1_000 * USDC_UNIT);
 }
 
-/// A real production Reclaim proof (from reclaim-js-sdk's test suite), signed by live
-/// attestor 0x2448…9072. Proves our on-chain digest matches what attestors actually sign.
-#[test]
-fn verifies_real_reclaim_attestor_signature() {
+/// Checks one proof signed by Reclaim's live attestor 0x2448…9072, then that changing `from` to
+/// `to` in its context breaks it. Proves our on-chain digest matches what attestors actually sign.
+fn check_real_proof(json: &str, from: &str, to: &str) {
     let env = Env::default();
-    let j: serde_json::Value = serde_json::from_str(include_str!("real_reclaim_proof.json")).unwrap();
+    let j: serde_json::Value = serde_json::from_str(json).unwrap();
     let s = |k: &str| Bytes::from_slice(&env, j[k].as_str().unwrap().as_bytes());
     let sig_hex = j["signature"].as_str().unwrap().trim_start_matches("0x");
     let mut sig = [0u8; 65];
@@ -353,7 +355,7 @@ fn verifies_real_reclaim_attestor_signature() {
     let att = vec![&env, BytesN::from_array(&env, &att)];
     env.as_contract(&id, || crate::verify_claim(&env, &p, &att, 1));
     // one changed byte in the context must break it
-    p.context = Bytes::from_slice(&env, j["context"].as_str().unwrap().replace("mushaheedsyed", "mushaheedsyeD").as_bytes());
+    p.context = Bytes::from_slice(&env, j["context"].as_str().unwrap().replace(from, to).as_bytes());
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| env.as_contract(&id, || crate::verify_claim(&env, &p, &att, 1))));
     assert!(r.is_err());
 }
@@ -892,6 +894,7 @@ fn escrow_always_backs_every_offer() {
         for j in t.ramp.pool().iter() {
             held += t.ramp.juror(&j).unwrap().stake;
         }
+        held += t.ramp.insurance();
         assert_eq!(t.usdc.balance(&t.ramp.address), held);
     }
     // the run must have exercised the paths, not just failed calls
@@ -938,4 +941,169 @@ fn proves_payments_for_trustless_work_escrows() {
     let o = offer(&t);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     assert_eq!(fulfill_err(&t, i, &context(i, "9.30", "seller-wise-42", "EUR", "9", now * 1000)), Error::PaymentAlreadyUsed as u32);
+}
+
+/// From reclaim-js-sdk's test suite.
+#[test]
+fn verifies_real_reclaim_attestor_signature() {
+    check_real_proof(include_str!("real_reclaim_proof.json"), "mushaheedsyed", "mushaheedsyeD");
+}
+
+/// Made by us on 2026-12-20 against the public attestor (a CoinGecko price, contextMessage "7"),
+/// so the proof and its intent binding come from the live network, not a test key.
+#[test]
+fn verifies_a_fresh_proof_from_the_live_attestor() {
+    check_real_proof(include_str!("real_attestor_2026.json"), "\"contextMessage\":\"7\"", "\"contextMessage\":\"8\"");
+}
+
+
+
+// ---- Trustless Work escrow stand-in: the fields and calls Titian uses ----
+#[contract]
+struct MockEscrow;
+#[contractimpl]
+impl MockEscrow {
+    pub fn __constructor(env: Env, e: crate::tw::TwEscrow) {
+        env.storage().instance().set(&0u32, &e);
+    }
+    pub fn get_escrow(env: Env) -> crate::tw::TwEscrow {
+        env.storage().instance().get(&0u32).unwrap()
+    }
+    pub fn resolve_dispute(env: Env, dispute_resolver: Address, trustless_work_address: Address, distributions: Map<Address, i128>) {
+        dispute_resolver.require_auth();
+        let _ = trustless_work_address;
+        let mut e = Self::get_escrow(env.clone());
+        assert!(e.flags.disputed && !e.flags.resolved && e.roles.dispute_resolver == dispute_resolver);
+        e.flags.resolved = true;
+        env.storage().instance().set(&0u32, &e);
+        let usdc = token::Client::new(&env, &e.trustline.address);
+        for (to, amount) in distributions.iter() {
+            usdc.transfer(&env.current_contract_address(), &to, &amount);
+        }
+    }
+}
+
+fn tw_escrow(t: &T, engagement: &str, receiver: &Address, disputed: bool) -> Address {
+    let s = |v: &str| soroban_sdk::String::from_str(&t.env, v);
+    let other = Address::generate(&t.env);
+    let roles = crate::tw::TwRoles { approver: other.clone(), dispute_resolver: t.ramp.address.clone(), platform: other.clone(), receiver: receiver.clone(), release_signer: other.clone(), service_provider: other };
+    let e = crate::tw::TwEscrow {
+        amount: 50 * USDC_UNIT,
+        description: s("Pay 500.00 EUR to seller-wise-42 by bank transfer, then prove it on Titian"),
+        engagement_id: s(engagement),
+        flags: crate::tw::TwFlags { disputed, released: false, resolved: false },
+        milestones: Vec::new(&t.env),
+        platform_fee: 25,
+        receiver_memo: 0,
+        roles,
+        title: s("Titian"),
+        trustline: crate::tw::TwTrustline { address: t.usdc.address.clone() },
+    };
+    let a = t.env.register(MockEscrow, (e,));
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&a, &(50 * USDC_UNIT));
+    a
+}
+
+#[test]
+fn the_contract_resolves_escrow_disputes_by_rule() {
+    let t = setup();
+    t.ramp.set_tw_platform(&Address::generate(&t.env));
+    let buyer = Address::generate(&t.env);
+    let eid = format!("titian:{}", strkey(&t.seller));
+    let code = |r: Result<Result<(), _>, Result<soroban_sdk::Error, _>>| r.unwrap_err().unwrap().get_code();
+    let reg = |seller: &Address, e: &Address| t.ramp.register_escrow(seller, e, &symbol_short!("wise"), &payee_hash(&t.env, "seller-wise-42"), &symbol_short!("EUR"), &50_000);
+
+    // unpaid: nothing moves before the refund time, then everything goes back to the seller
+    let unpaid = tw_escrow(&t, &eid, &buyer, true);
+    reg(&t.seller, &unpaid);
+    assert_eq!(code(t.ramp.try_resolve_escrow(&t.seller, &unpaid)), Error::IntentNotExpired as u32);
+
+    // paid: the buyer's proof sends it to the buyer at once
+    let paid = tw_escrow(&t, &eid, &buyer, true);
+    reg(&t.seller, &paid);
+    let now = t.env.ledger().timestamp();
+    let msg = format!("{}:{}", strkey(&paid), strkey(&t.seller));
+    let c = context(0, "500.00", "seller-wise-42", "EUR", "21", now * 1000).replace(r#""contextMessage":"0""#, &format!(r#""contextMessage":"{msg}""#));
+    t.ramp.prove_escrow(&t.seller, &paid, &sign(&t.env, &t.sk, &c, now as u32));
+    t.ramp.resolve_escrow(&t.seller, &paid);
+    assert_eq!(t.usdc.balance(&buyer), 50 * USDC_UNIT);
+    // once resolved it cannot be resolved again
+    assert_eq!(code(t.ramp.try_resolve_escrow(&t.seller, &paid)), Error::NotDisputed as u32);
+
+    // a stranger's look-alike terms on the seller's escrow cannot collect the refund
+    let stranger = Address::generate(&t.env);
+    reg(&stranger, &unpaid);
+    // an escrow that is not disputed is left alone
+    let calm = tw_escrow(&t, &eid, &buyer, false);
+    reg(&t.seller, &calm);
+    t.env.ledger().set_timestamp(now + 86_400);
+    assert_eq!(code(t.ramp.try_resolve_escrow(&stranger, &unpaid)), Error::NotParty as u32);
+    assert_eq!(code(t.ramp.try_resolve_escrow(&t.seller, &calm)), Error::NotDisputed as u32);
+    let before = t.usdc.balance(&t.seller);
+    t.ramp.resolve_escrow(&t.seller, &unpaid);
+    assert_eq!(t.usdc.balance(&t.seller), before + 50 * USDC_UNIT);
+}
+
+#[test]
+fn optimistic_claims_settle_unless_the_seller_objects() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    let code = |r: Result<Result<(), _>, Result<soroban_sdk::Error, _>>| r.unwrap_err().unwrap().get_code();
+    // only on offers that opted in, with a window long enough to answer
+    assert_eq!(code(t.ramp.try_claim_paid(&t.buyer, &i)), Error::NotOptimistic as u32);
+    assert_eq!(code(t.ramp.try_set_optimistic(&o, &60)), Error::BadAmount as u32);
+    t.ramp.set_optimistic(&o, &7_200);
+    let stranger = Address::generate(&t.env);
+    assert_eq!(code(t.ramp.try_claim_paid(&stranger, &i)), Error::NotParty as u32);
+    t.ramp.claim_paid(&t.buyer, &i);
+    assert_eq!(code(t.ramp.try_claim_paid(&t.buyer, &i)), Error::Claimed as u32);
+    // after expiry nobody can cancel a claimed order away from the buyer
+    let start = t.env.ledger().timestamp();
+    t.env.ledger().set_timestamp(start + 3_601);
+    assert_eq!(code(t.ramp.try_cancel_intent(&i)), Error::Claimed as u32);
+    assert_eq!(code(t.ramp.try_finalize(&i)), Error::IntentNotExpired as u32);
+    t.env.ledger().set_timestamp(start + 7_200);
+    t.ramp.finalize(&i);
+    assert_eq!(t.usdc.balance(&t.buyer), net(10 * USDC_UNIT));
+
+    // the seller objects in time: the panel decides, finalize cannot
+    let i2 = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.claim_paid(&t.buyer, &i2);
+    t.ramp.dispute(&t.seller, &i2);
+    t.env.ledger().set_timestamp(start + 20_000);
+    assert_eq!(code(t.ramp.try_finalize(&i2)), Error::Disputed as u32);
+}
+
+#[test]
+fn one_payee_collects_from_few_buyers_at_once() {
+    let t = setup();
+    let o = offer(&t);
+    let mut ids = std::vec::Vec::new();
+    for _ in 0..5 {
+        let b = Address::generate(&t.env);
+        ids.push(t.ramp.signal_intent(&b, &b, &o, &USDC_UNIT, &None, &None));
+    }
+    let b = Address::generate(&t.env);
+    let busy = |o: u64| t.ramp.try_signal_intent(&b, &b, &o, &USDC_UNIT, &None, &None).unwrap_err().unwrap().get_code();
+    assert_eq!(busy(o), Error::PayeeBusy as u32);
+    // another offer paying the same account shares the cap
+    let o2 = offer(&t);
+    assert_eq!(busy(o2), Error::PayeeBusy as u32);
+    t.ramp.cancel_intent(&ids[0]);
+    t.ramp.signal_intent(&b, &b, &o2, &USDC_UNIT, &None, &None);
+}
+
+#[test]
+fn insurance_pool_pays_out_only_what_it_holds() {
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.seller_release(&i);
+    let pool = t.ramp.insurance();
+    assert!(pool > 0);
+    let victim = Address::generate(&t.env);
+    assert_eq!(t.ramp.try_cover(&victim, &(pool + 1)).unwrap_err().unwrap().get_code(), Error::BadAmount as u32);
+    t.ramp.cover(&victim, &pool);
+    assert_eq!((t.usdc.balance(&victim), t.ramp.insurance()), (pool, 0));
 }

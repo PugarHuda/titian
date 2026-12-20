@@ -542,7 +542,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -787,7 +787,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1034,7 +1034,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1061,7 +1061,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1165,7 +1165,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1241,7 +1241,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1298,7 +1298,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1325,7 +1325,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1467,6 +1467,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "Insurance"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "50000"
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "NextIntent"
                           }
                         ]
@@ -1494,7 +1506,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       },
       {
         "entry": {
@@ -1521,7 +1533,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "250000"
+                      "i128": "200000"
                     }
                   },
                   {
@@ -1625,7 +1637,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "950000000"
+                      "i128": "950050000"
                     }
                   },
                   {
@@ -1833,7 +1845,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 1036800
+        "live_until": 2073600
       }
     ]
   },

@@ -20,7 +20,7 @@ export default async function Stats() {
         <div className="stat"><b>{f(w.volume)}</b><span>USDC released to buyers</span></div>
         <div className="stat"><b>{w.medianMinutes === null ? "–" : `${f(w.medianMinutes, 1)} min`}</b><span>median time from reserving to release</span></div>
         <div className="stat"><b>{w.settled ? `${Math.round((w.byProof / w.settled) * 100)}%` : "–"}</b><span>released by a bank proof, no human involved</span></div>
-        <div className="stat"><b>{w.disputes}</b><span>disputes; {w.byPanel} decided by the panel, {f(w.slashed)} USDC of bonds slashed</span></div>
+        <div className="stat"><b>{w.disputes}</b><span>disputes; {w.byPanel} decided by the panel, {f(w.slashed)} USDC of bonds slashed; {w.byClaim} released after an unanswered &quot;I paid&quot;</span></div>
         <div className="stat"><b>{w.remittances}</b><span>remittances turned into cash-out offers</span></div>
         <div className="stat"><b>{s.live.offers}</b><span>offers taking orders, from {s.live.sellers} sellers</span></div>
         <div className="stat"><b>{s.live.jurors}</b><span>staked jurors in the dispute pool</span></div>
@@ -41,6 +41,7 @@ export default async function Stats() {
             <tr><td>USDC held for open orders</td><td>{f(r.locked, 7)}</td></tr>
             <tr><td>Seller bonds</td><td>{f(r.bonds, 7)}</td></tr>
             <tr><td>Juror stakes</td><td>{f(r.stakes, 7)}</td></tr>
+            <tr><td>Insurance pool (20% of fees)</td><td>{f(r.insurance, 7)}</td></tr>
             <tr className="total"><td>Owed</td><td>{f(r.owed, 7)}</td></tr>
             <tr className="total"><td>Held by the contract</td><td>{f(r.held, 7)}</td></tr>
           </tbody>

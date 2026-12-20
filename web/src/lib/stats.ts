@@ -18,7 +18,7 @@ export async function stats() {
   const done = events.filter((e) => e.kind === "intent_fulfilled");
   const how = (e: (typeof done)[number]) => {
     const p = Buffer.from(e.v.payment_id as Uint8Array).toString("utf8");
-    return p === "seller" ? "seller" : p === "panel" ? "panel" : "proof";
+    return p === "seller" ? "seller" : p === "panel" ? "panel" : p === "optimistic" ? "optimistic" : "proof";
   };
   const minutes = done.flatMap((e) => (signaled.has(e.id) ? [(Date.parse(e.at) - signaled.get(e.id)!) / 60_000] : []));
 
@@ -31,8 +31,10 @@ export async function stats() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const held = n((await (sac as any).balance({ id: CONTRACT_ID })).result);
   const sum = (f: (o: (typeof offers)[number]) => unknown) => offers.reduce((a, o) => a + n(f(o)), 0);
-  const escrow = { available: sum((o) => o.available), locked: sum((o) => o.locked), bonds: sum((o) => o.bond), stakes: stakes.reduce((a, b) => a + b, 0) };
-  const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes;
+  // the insurance pool (20% of every fee) stays in the contract too
+  const insurance = n((await c.insurance()).result);
+  const escrow = { available: sum((o) => o.available), locked: sum((o) => o.locked), bonds: sum((o) => o.bond), stakes: stakes.reduce((a, b) => a + b, 0), insurance };
+  const owed = escrow.available + escrow.locked + escrow.bonds + escrow.stakes + escrow.insurance;
 
   const t = (await c.totals()).result;
   return {
@@ -44,6 +46,7 @@ export async function stats() {
       byProof: done.filter((e) => how(e) === "proof").length,
       bySeller: done.filter((e) => how(e) === "seller").length,
       byPanel: done.filter((e) => how(e) === "panel").length,
+      byClaim: done.filter((e) => how(e) === "optimistic").length,
       medianMinutes: median(minutes),
       cancelled: events.filter((e) => e.kind === "intent_cancelled").length,
       disputes: events.filter((e) => e.kind === "intent_disputed").length,

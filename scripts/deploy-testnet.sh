@@ -13,5 +13,8 @@ CID=$(stellar contract deploy --wasm target/wasm32v1-none/release/titian_ramp.wa
   --source titian-admin --network testnet --alias titian-ramp -- \
   --admin titian-admin --usdc "$USDC" --oracle "$REFLECTOR_FX" --band_bps 300 --intent_ttl 3600)
 echo "contract: $CID"
+# keep the code and the instance alive well past judging (testnet max is about 180 days)
+stellar contract extend --wasm target/wasm32v1-none/release/titian_ramp.wasm --ledgers-to-extend 3000000 --source titian-admin --network testnet
+stellar contract extend --id "$CID" --ledgers-to-extend 3000000 --source titian-admin --network testnet
 (cd web && node scripts/seed.mjs "$CID")
 echo "NEXT_PUBLIC_CONTRACT_ID=$CID"

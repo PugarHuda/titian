@@ -67,6 +67,11 @@ await (
 ).signAndSend();
 console.log("policy: 2-of-3 panel, 5% bond");
 
+// Trustless Work's platform address (read from one of its release_funds calls): escrows expect
+// it when the Titian contract, their dispute resolver, settles them by rule
+await (await admin.set_tw_platform({ platform: "GA6KH5VWPCHBOEF63X57SPX6T4H366YFFKKGCVDBTXT2N7JVL6PJCK7G" })).signAndSend();
+console.log("Trustless Work platform set");
+
 // the protocol fee goes to the admin account, which needs a USDC trustline to receive it
 const adminPub = Keypair.fromSecret(env.ADMIN_SECRET).publicKey();
 if (!(await horizon.loadAccount(adminPub)).balances.some((x) => x.asset_code === "USDC")) {
@@ -79,8 +84,16 @@ const sellers = [
   { secret: env.SELLER_EUR_SECRET, currency: "EUR", payee: "DE89-3704-0044-0532-0130-00", premium: 1.01, float: 100 },
   { secret: env.SELLER_BRL_SECRET, currency: "BRL", payee: "pix:loja-da-ana@titian.demo", premium: 1.015, float: null },
 ];
+// re-runnable: a seller who already has an offer in that currency on this contract is skipped
+const reader = await client(env.ADMIN_SECRET);
+const existing = [];
+for (let id = 0n; id < (await reader.offer_count()).result; id++) existing.push((await reader.offer({ offer_id: id })).result);
 for (const s of sellers) {
   const pub = Keypair.fromSecret(s.secret).publicKey();
+  if (existing.some((o) => o.seller === pub && o.currency === s.currency && !o.closed)) {
+    console.log(`${s.currency} offer already listed by ${pub}`);
+    continue;
+  }
   const acct = await horizon.loadAccount(pub);
   const held = acct.balances.find((x) => x.asset_code === "USDC");
   // 280 for sale + the 5% bond + 10 to stake as a juror; top up from the DEX when short
@@ -97,7 +110,9 @@ for (const s of sellers) {
   const tx = await c.create_offer({ seller: pub, amount: 280n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box,
     // orders of 1 to 200 USDC, screened by the anchor (it co-signs every intent)
     terms: { min_order: 10_000_000n, max_order: 200n * 10_000_000n, gate: pk(env.ANCHOR_SECRET), premium_bps: s.float } });
-  const { result } = await tx.signAndSend();
+  const sent = await tx.signAndSend();
+  if (sent.getTransactionResponse?.status !== "SUCCESS") throw new Error(`${s.currency} offer failed: ${sent.getTransactionResponse?.status} ${JSON.stringify(sent.sendTransactionResponse?.errorResult ?? "")}`);
+  const result = sent.result;
   console.log(`offer ${result} ${s.currency} @ ${Number(price) / 1e7}${s.float ? ` (floating, +${s.float / 100}%)` : ""} by ${pub}`);
 }
 
@@ -114,6 +129,7 @@ for (const secret of [env.ADMIN_SECRET, env.ARB1_SECRET, env.ARB2_SECRET, env.SE
     ]);
   }
   const c = await client(secret);
+  if ((await c.juror({ who: pub })).result) continue;
   await (await c.join_panel({ who: pub, stake: 10n * 10_000_000n })).signAndSend();
 }
 console.log("juror pool: 5 members, 10 USDC stake each");

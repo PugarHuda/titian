@@ -12,7 +12,7 @@ const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 const USDC = new Asset("USDC", USDC_ISSUER);
 
 type Order = { intentId: number; offerId: number; recipient: string; amount: string; fiatDue: string; currency: string; expires: number; disputed: boolean };
-type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number; premiumBps: number | null; paused: boolean; sold: number; expires: number };
+type Mine = { id: number; currency: string; available: number; locked: number; bond: number; price: number; fills: number; avgMin: number | null; lost: number; premiumBps: number | null; paused: boolean; sold: number; expires: number; optimistic: number | null };
 
 const sign = (xdr: string, address: string) => signWith(address, xdr);
 
@@ -160,6 +160,18 @@ export function SellForm() {
     const c = await walletClient(addr, (x) => sign(x, addr));
     const sent = await (await c.set_paused({ offer_id: BigInt(o.id), paused: !o.paused })).signAndSend();
     return { text: o.paused ? `Offer #${o.id} takes orders again.` : `Offer #${o.id} is paused: no new orders until you resume it.`, hash: sent.sendTransactionResponse?.hash };
+  });
+
+  // ponytail: one fixed 6-hour window; a picker when sellers ask for another length
+  const optimistic = (o: Mine) => run(`o${o.id}`, async () => {
+    const c = await walletClient(addr, (x) => sign(x, addr));
+    const sent = await (await c.set_optimistic({ offer_id: BigInt(o.id), window: BigInt(o.optimistic ? 0 : 6 * 3600) })).signAndSend();
+    return {
+      text: o.optimistic
+        ? `Offer #${o.id} needs a proof again for new orders.`
+        : `Offer #${o.id} accepts "I paid" without a proof: you have 6 hours to dispute each one, or it releases to the buyer.`,
+      hash: sent.sendTransactionResponse?.hash,
+    };
   });
 
   const addNote = (o: Order) => run(`n${o.intentId}`, async () => {
@@ -333,6 +345,7 @@ export function SellForm() {
                   {o.locked ? `, ${o.locked} in orders` : ""}{o.bond ? `, bond ${o.bond}` : ""}{o.sold ? `, ${o.sold} sold` : ""}
                 </span>
                 {o.paused && <span className="tag">paused</span>}
+                {o.optimistic && <span className="tag">optimistic {o.optimistic / 3600}h</span>}
               </div>
               {o.expires > 0 && (
                 <span className="hint" style={{ fontSize: "0.8rem", color: "#9ba19f" }}>
@@ -342,6 +355,10 @@ export function SellForm() {
               <div className="actions">
                 <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy} onClick={() => pause(o)}>
                   {busy === `p${o.id}` ? "Saving…" : o.paused ? "Resume orders" : "Pause (I am away)"}
+                </button>
+                <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy} onClick={() => optimistic(o)}
+                  title="For rails with no zkTLS provider yet: a buyer's &quot;I paid&quot; releases after 6 hours unless you dispute it">
+                  {busy === `o${o.id}` ? "Saving…" : o.optimistic ? "Require a proof again" : "Accept \"I paid\" (6 h to object)"}
                 </button>
                 <button className="btn ghost" style={{ padding: "6px 10px", fontSize: "0.8rem" }} disabled={!!busy || (o.available === 0 && o.locked > 0)} onClick={() => withdraw(o)}>
                   {busy === `w${o.id}` ? "Withdrawing…" : o.locked === 0 ? "Close, take all back" : "Withdraw free USDC"}
