@@ -205,13 +205,23 @@ export async function treasuryStatus() {
   ]);
   const usdcFy = Number(assets.find((a) => a.asset?.symbol === "USDC")?.balance ?? 0);
   const [onLedger, hot] = await Promise.all([ledgerUsdc(await treasuryAddress()), hotFloat()]);
-  // Proof of reserves, signed by the anchor: what Fystack says the treasury holds, what the ledger
-  // says, and the hot account's float. Fystack lagging the ledger is shown, never hidden.
+  // Proof of reserves, signed by the anchor. Assets: what Fystack says the treasury holds, what the
+  // ledger says (Fystack lagging the ledger is shown, never hidden), and the hot account's float.
+  // Liabilities: seller USDC the anchor holds in custody, which sits in each seller's own MPC vault,
+  // apart from the anchor's money. Every address is listed so anyone can re-read it on the ledger.
+  const vaults = await sellerVaults();
   const reserves = JSON.stringify({
-    type: "titian.reserves.v1", network: "testnet", asset: `USDC:${USDC_ISSUER}`,
-    treasury: { address: await treasuryAddress(), on_ledger: onLedger, per_fystack: usdcFy, fystack_lag: Number((onLedger - usdcFy).toFixed(7)) },
-    hot_float: { address: anchorKeypair().publicKey(), on_ledger: hot },
-    total_on_ledger: Number((onLedger + hot).toFixed(7)),
+    type: "titian.reserves.v2", network: "testnet", asset: `USDC:${USDC_ISSUER}`,
+    assets: {
+      treasury: { address: await treasuryAddress(), on_ledger: onLedger, per_fystack: usdcFy, fystack_lag: Number((onLedger - usdcFy).toFixed(7)) },
+      hot_float: { address: anchorKeypair().publicKey(), on_ledger: hot },
+      total_on_ledger: Number((onLedger + hot).toFixed(7)),
+    },
+    liabilities: {
+      seller_vaults: vaults,
+      total: Number(vaults.reduce((n, v) => n + v.on_ledger, 0).toFixed(7)),
+      note: "held 1:1 in each seller's own Fystack MPC wallet, never in the treasury; cash-outs settle in seconds, so an open quote is not a liability until it is paid",
+    },
     issued_at: Math.floor(Date.now() / 1000),
   });
   const kp = anchorKeypair();
@@ -224,6 +234,22 @@ export async function treasuryStatus() {
     policies: policies.map((x) => ({ name: x.name, status: x.status, rules: [x.description ?? "", x.approval_group ? `Approvals: ${x.approval_group.name}, ${x.approval_group.threshold} of its members` : ""].filter(Boolean) })),
     recent: txs.filter((t) => t.wallet_id === treasuryWallet()).slice(0, 10).map((t) => ({ direction: t.direction, amount: t.amount, asset: t.asset?.symbol, status: t.status, hash: t.tx_hash, at: t.created_at })),
   };
+}
+
+/** Every seller vault and its USDC on the ledger (the vault store is a handful of Redis keys). */
+async function sellerVaults(): Promise<Array<{ address: string; on_ledger: number }>> {
+  const keys: string[] = [];
+  let cursor = "0";
+  do {
+    const r = (await kv([["SCAN", cursor, "MATCH", "titian:vault:*", "COUNT", "500"]]))?.[0] as [string, string[]] | undefined;
+    if (!r) break;
+    [cursor] = r;
+    keys.push(...r[1]);
+  } while (cursor !== "0" && keys.length < 2000);
+  if (!keys.length) return [];
+  const vals = (await kv([["MGET", ...keys]]))?.[0] as (string | null)[] | undefined;
+  const addrs = (vals ?? []).flatMap((v) => (v ? [(JSON.parse(v) as { address: string }).address] : []));
+  return Promise.all(addrs.map(async (address) => ({ address, on_ledger: await ledgerUsdc(address).catch(() => 0) })));
 }
 
 async function ledgerUsdc(address: string): Promise<number> {

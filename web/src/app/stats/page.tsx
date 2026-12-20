@@ -101,15 +101,16 @@ export default async function Stats() {
           <p className="sub">Cash-outs to QR codes land here first; the hot account that pays Gaian is refilled from it under a Fystack policy.</p>
           <table className="reserves">
             <tbody>
-              <tr><td>Treasury, on the ledger</td><td>{f(res.treasury.on_ledger, 7)}</td></tr>
-              <tr><td>Treasury, per Fystack</td><td>{f(res.treasury.per_fystack, 7)}</td></tr>
-              <tr><td>Hot payout float</td><td>{f(res.hot_float.on_ledger, 7)}</td></tr>
-              <tr className="total"><td>USDC on the ledger</td><td>{f(res.total_on_ledger, 7)}</td></tr>
+              <tr><td>Treasury, on the ledger</td><td>{f(res.assets.treasury.on_ledger, 7)}</td></tr>
+              <tr><td>Treasury, per Fystack</td><td>{f(res.assets.treasury.per_fystack, 7)}</td></tr>
+              <tr><td>Hot payout float</td><td>{f(res.assets.hot_float.on_ledger, 7)}</td></tr>
+              <tr className="total"><td>USDC on the ledger</td><td>{f(res.assets.total_on_ledger, 7)}</td></tr>
+              <tr><td>Held for sellers in their own MPC vaults ({res.liabilities.seller_vaults.length})</td><td>{f(res.liabilities.total, 7)}</td></tr>
             </tbody>
           </table>
           <p className="note">
             Signed by the anchor&apos;s key in <a href="/api/treasury">/api/treasury</a>; the refill policy is checked against Fystack&apos;s validator at{" "}
-            <a href="/api/treasury?check=policy">/api/treasury?check=policy</a>.{res.treasury.fystack_lag ? ` Fystack's index trails the ledger by ${f(res.treasury.fystack_lag, 7)} USDC right now.` : ""}
+            <a href="/api/treasury?check=policy">/api/treasury?check=policy</a>.{res.assets.treasury.fystack_lag ? ` Fystack's index trails the ledger by ${f(res.assets.treasury.fystack_lag, 7)} USDC right now.` : ""}
           </p>
         </section>
       )}

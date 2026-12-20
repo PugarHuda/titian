@@ -35,14 +35,18 @@ export async function reserve(recipient: string, offerId: number, amount: bigint
 
 async function pingSeller(offerId: number, intentId: number) {
   const v = await intentView(intentId);
-  await fetch(`https://ntfy.sh/${ntfyTopic(v.seller)}`, {
+  await notify(v.seller, `Titian order #${intentId}`, "moneybag", "/sell",
+    `Expect ${v.fiatDue} ${v.currency} for ${Number(v.amount) / 1e7} USDC (offer #${offerId}). Check it on /sell before acting.`);
+}
+
+// a public topic: anyone could post to it, so an alert only points at a page that reads the chain
+const notify = (seller: string, title: string, tag: string, path: string, body: string) =>
+  fetch(`https://ntfy.sh/${ntfyTopic(seller)}`, {
     method: "POST",
-    headers: { Title: `Titian order #${intentId}`, Tags: "moneybag", Click: `${process.env.NEXT_PUBLIC_SITE_URL ?? "https://titian-six.vercel.app"}/sell` },
-    // a public topic: anyone could post to it, so the alert only points at /sell, where the order is read from the chain
-    body: `Expect ${v.fiatDue} ${v.currency} for ${Number(v.amount) / 1e7} USDC (offer #${offerId}). Check it on /sell before acting.`,
+    headers: { Title: title, Tags: tag, Click: `${process.env.NEXT_PUBLIC_SITE_URL ?? "https://titian-six.vercel.app"}${path}` },
+    body,
     signal: AbortSignal.timeout(3000),
   });
-}
 
 /** Full intent details for the server. `payee` is the seller's opened account: only hand it
  *  to the intent's own buyer (see `publicIntent`). */
@@ -107,6 +111,8 @@ export async function addEvidence(intentId: number, note: string) {
 export async function dispute(intentId: number) {
   const c = await keyClient(process.env.ANCHOR_SECRET!);
   const sent = await (await c.dispute({ by: anchorKeypair().publicKey(), intent_id: BigInt(intentId) })).signAndSend();
+  await intentView(intentId).then((v) => notify(v.seller, `Titian order #${intentId} disputed`, "warning", `/disputes`,
+    `The buyer says the payment proof fails for ${Number(v.amount) / 1e7} USDC. A staked panel decides; add your evidence on /disputes.`)).catch(() => {});
   return sent.sendTransactionResponse?.hash;
 }
 

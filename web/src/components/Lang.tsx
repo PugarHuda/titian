@@ -10,6 +10,16 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "signer is this anchor's SIGNING_KEY (stellar.toml)": "penanda tangan adalah SIGNING_KEY anchor ini (stellar.toml)",
+    "ed25519 signature covers the payload": "tanda tangan ed25519 mencakup isi payload",
+    "seller vault": "vault seller",
+    "signed": "ditandatangani",
+    "ledger now": "ledger sekarang",
+    "anchor's own USDC": "USDC milik anchor",
+    "held for sellers, apart": "dititipkan seller, terpisah",
+    "Checking…": "Memeriksa…",
+    "Check the reserves myself (signature + ledger)": "Periksa cadangan sendiri (tanda tangan + ledger)",
+    "held for sellers": "titipan seller",
     "Recycle": "Daur ulang",
     "Use a passkey instead of a wallet": "Pakai passkey, tanpa wallet",
     "Passkey wallet {a}: the same passkey always opens this account": "Wallet passkey {a}: passkey yang sama selalu membuka akun ini",
@@ -113,6 +123,16 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "signer is this anchor's SIGNING_KEY (stellar.toml)": "o signatário é a SIGNING_KEY desta âncora (stellar.toml)",
+    "ed25519 signature covers the payload": "a assinatura ed25519 cobre o payload",
+    "seller vault": "cofre do vendedor",
+    "signed": "assinado",
+    "ledger now": "ledger agora",
+    "anchor's own USDC": "USDC da própria âncora",
+    "held for sellers, apart": "guardado para vendedores, à parte",
+    "Checking…": "Verificando…",
+    "Check the reserves myself (signature + ledger)": "Verificar as reservas eu mesmo (assinatura + ledger)",
+    "held for sellers": "guardado para vendedores",
     "Recycle": "Reciclar",
     "Use a passkey instead of a wallet": "Usar uma passkey em vez de carteira",
     "Passkey wallet {a}: the same passkey always opens this account": "Carteira passkey {a}: a mesma passkey sempre abre esta conta",

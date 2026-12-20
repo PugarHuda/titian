@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
 import { passkeyKeypair } from "@/lib/passkey";
+import { ReservesCheck } from "./ReservesCheck";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { useT } from "./Lang";
 
@@ -171,7 +172,8 @@ export function Cashout() {
         <h2>{t("The anchor's treasury")}</h2>
         {!tr ? <p className="note">{t("Loading the Fystack treasury…")}</p> : (
           <>
-            <p className="note"><b>{t("Proof of reserves")}</b>: {(() => { const r = JSON.parse(tr.reserves.payload); return `${r.total_on_ledger} USDC ${t("on the ledger")} (${t("treasury")} ${r.treasury.on_ledger}, ${t("hot float")} ${r.hot_float.on_ledger})${r.treasury.fystack_lag ? ` · ${t("Fystack index lag")} ${r.treasury.fystack_lag}` : ""}`; })()} · <a href="/api/treasury" target="_blank" rel="noreferrer">{t("signed by the anchor")}</a> · <a href="/api/treasury?check=policy" target="_blank" rel="noreferrer">{t("policy check")}</a></p>
+            <p className="note"><b>{t("Proof of reserves")}</b>: {(() => { const r = JSON.parse(tr.reserves.payload); return `${r.assets.total_on_ledger} USDC ${t("on the ledger")} (${t("treasury")} ${r.assets.treasury.on_ledger}, ${t("hot float")} ${r.assets.hot_float.on_ledger})${r.assets.treasury.fystack_lag ? ` · ${t("Fystack index lag")} ${r.assets.treasury.fystack_lag}` : ""} · ${t("held for sellers")} ${r.liabilities.total}`; })()} · <a href="/api/treasury" target="_blank" rel="noreferrer">{t("signed by the anchor")}</a> · <a href="/api/treasury?check=policy" target="_blank" rel="noreferrer">{t("policy check")}</a></p>
+            <ReservesCheck />
             <p className="note">{tr.custody}. <a href={`${EXPERT}/account/${tr.address}`} target="_blank" rel="noreferrer">{tr.address.slice(0, 6)}…{tr.address.slice(-4)}</a></p>
             <ul className="checks">
               {tr.balances.map((b) => <li key={b.asset}><b>{b.asset}</b> {b.balance}{Number(b.onHold) > 0 ? ` (${b.onHold} ${t("held for refills awaiting approval")})` : ""}</li>)}
