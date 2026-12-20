@@ -22,6 +22,8 @@ impl MockOracle {
         match asset {
             Asset::Other(s) if s == symbol_short!("EUR") => Some(PriceData { price: 500_000_000_000_000, timestamp: ts }),
             Asset::Other(s) if s == symbol_short!("GBP") => Some(PriceData { price: 125_000_000_000_000, timestamp: ts }),
+            // JPY: a feed that stopped at setup time, so it goes stale 3 days after it
+            Asset::Other(s) if s == symbol_short!("JPY") => Some(PriceData { price: 1_000_000_000_000, timestamp: 1_800_000_000 - 3 * 86_400 + 60 }),
             _ => None,
         }
     }
@@ -631,6 +633,24 @@ fn offer_rules_size_and_gate() {
 }
 
 #[test]
+fn a_proven_remittance_settles_even_when_the_oracle_goes_stale() {
+    let t = setup();
+    let o = offer(&t);
+    let family = Address::generate(&t.env);
+    let onward = Onward { currency: symbol_short!("JPY"), provider: symbol_short!("wise"), payee_hash: payee_hash(&t.env, "jp-acct"), payee_box: Bytes::from_slice(&t.env, b"sealed") };
+    let i = t.ramp.signal_intent(&t.buyer, &family, &o, &(10 * USDC_UNIT), &None, &Some(onward));
+    // the feed stops updating while the buyer pays: the paid order must not be stuck
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 120);
+    let now = t.env.ledger().timestamp();
+    assert_eq!(code(t.ramp.try_fair_price(&symbol_short!("JPY"))), Error::NoOraclePrice as u32);
+    let ctx = context(i, "9.30", "seller-wise-42", "EUR", "r-stale", now * 1000);
+    t.ramp.fulfill(&i, &sign(&t.env, &t.sk, &ctx, now as u32));
+    // the cash-out offer exists with no starting quote; it floats, so it prices itself once the feed is back
+    let cash = t.ramp.offer(&1);
+    assert_eq!((cash.seller, cash.price_e7, cash.available), (family, 0, net(10 * USDC_UNIT)));
+}
+
+#[test]
 fn remittance_becomes_a_cash_out_offer() {
     let t = setup();
     let o = offer(&t);
@@ -1120,15 +1140,117 @@ fn optimistic_claims_settle_unless_the_seller_objects() {
 }
 
 #[test]
-fn insurance_pool_pays_out_only_what_it_holds() {
+fn insurance_tops_up_a_missing_bond_by_rule() {
     let t = setup();
+    let (a1, a2, a3) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    // no seller bond at all: the 10% owed to a wronged buyer has to come from somewhere
+    t.ramp.set_policy(&25, &t.admin, &vec![&t.env, a1.clone(), a2.clone(), a3.clone()], &2, &0, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
     let o = offer(&t);
+    assert_eq!(t.ramp.offer(&o).bond, 0);
     let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
     t.ramp.seller_release(&i);
     let pool = t.ramp.insurance();
     assert!(pool > 0);
-    let victim = Address::generate(&t.env);
-    assert_eq!(t.ramp.try_cover(&victim, &(pool + 1)).unwrap_err().unwrap().get_code(), Error::BadAmount as u32);
-    t.ramp.cover(&victim, &pool);
-    assert_eq!((t.usdc.balance(&victim), t.ramp.insurance()), (pool, 0));
+    let before = t.usdc.balance(&t.buyer);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    t.ramp.vote(&a1, &i, &true);
+    t.ramp.vote(&a2, &i, &true);
+    // the pool pays what it holds, up to the 10% owed; nobody decides it, and no admin can
+    assert_eq!(t.usdc.balance(&t.buyer) - before, net(10 * USDC_UNIT) + pool);
+    // what is left is this order's own share of the fee
+    assert_eq!(t.ramp.insurance(), (10 * USDC_UNIT - net(10 * USDC_UNIT)) / 5);
+}
+
+fn code<T, E>(r: Result<T, Result<soroban_sdk::Error, E>>) -> u32 {
+    match r { Err(Ok(e)) => e.get_code(), _ => panic!("expected a contract error") }
+}
+
+/// 100 USDC order with a three-arbiter first panel and two fresh arbiters for an appeal.
+fn large_dispute(t: &T) -> (u64, u64, [Address; 5]) {
+    let a: [Address; 5] = core::array::from_fn(|_| Address::generate(&t.env));
+    t.ramp.set_policy(&25, &t.admin, &Vec::from_slice(&t.env, &a), &2, &500, &(100 * USDC_UNIT), &(1_000 * USDC_UNIT));
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(100 * USDC_UNIT), &None, &None);
+    t.ramp.dispute(&t.buyer, &i);
+    (o, i, a)
+}
+
+#[test]
+fn large_orders_can_appeal_to_a_fresh_panel() {
+    let t = setup();
+    let (o, i, a) = large_dispute(&t);
+    assert_eq!(t.ramp.panel(&i), Vec::from_slice(&t.env, &a[..3]));
+    t.ramp.vote(&a[0], &i, &false);
+    t.ramp.vote(&a[1], &i, &false);
+    // a ruling on a large order waits: nothing moved, no more votes, no timeout refund
+    assert_eq!(t.ramp.offer(&o).locked, 100 * USDC_UNIT);
+    assert!(!t.ramp.ruling(&i).unwrap().to_buyer);
+    assert_eq!(code(t.ramp.try_vote(&a[2], &i, &true)), Error::Ruled as u32);
+    assert_eq!(code(t.ramp.try_execute_ruling(&i)), Error::Ruled as u32);
+    // only the losing side appeals, once, posting 5%
+    assert_eq!(code(t.ramp.try_appeal(&t.seller, &i)), Error::NotParty as u32);
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&t.buyer, &(5 * USDC_UNIT));
+    t.ramp.appeal(&t.buyer, &i);
+    assert_eq!(t.usdc.balance(&t.buyer), 0);
+    assert_eq!(code(t.ramp.try_appeal(&t.buyer, &i)), Error::AppealClosed as u32);
+    // a new panel with nobody from the first one
+    assert_eq!(t.ramp.panel(&i), Vec::from_slice(&t.env, &a[3..]));
+    assert_eq!(code(t.ramp.try_vote(&a[0], &i, &true)), Error::NotArbiter as u32);
+    t.ramp.vote(&a[3], &i, &true);
+    t.ramp.vote(&a[4], &i, &true);
+    // overturned and final: the buyer gets the USDC, 10% from the bond, and the appeal bond back
+    assert_eq!(t.usdc.balance(&t.buyer), net(100 * USDC_UNIT) + 5 * USDC_UNIT + 5 * USDC_UNIT);
+    assert_eq!(t.ramp.offer(&o).bond, 0);
+    assert!(t.ramp.ruling(&i).is_none());
+}
+
+#[test]
+fn an_unappealed_ruling_executes_after_the_window() {
+    let t = setup();
+    let (o, i, a) = large_dispute(&t);
+    t.ramp.vote(&a[0], &i, &true);
+    t.ramp.vote(&a[2], &i, &true);
+    let now = t.env.ledger().timestamp();
+    t.env.ledger().set_timestamp(now + 86_401);
+    assert_eq!(code(t.ramp.try_appeal(&t.seller, &i)), Error::AppealClosed as u32);
+    // even long past the dispute window, a ruled order is not refunded by timeout
+    t.env.ledger().set_timestamp(now + 8 * 86_400);
+    assert_eq!(code(t.ramp.try_cancel_intent(&i)), Error::Ruled as u32);
+    t.ramp.execute_ruling(&i);
+    assert_eq!(t.usdc.balance(&t.buyer), net(100 * USDC_UNIT) + 5 * USDC_UNIT);
+    assert_eq!(t.ramp.offer(&o).locked, 0);
+}
+
+#[test]
+fn an_overturned_first_panel_is_the_one_slashed() {
+    let t = setup();
+    let sac = StellarAssetClient::new(&t.env, &t.usdc.address);
+    let jurors: std::vec::Vec<Address> = (0..6).map(|_| Address::generate(&t.env)).collect();
+    for j in &jurors {
+        sac.mint(j, &(10 * USDC_UNIT));
+        t.ramp.join_panel(j, &(10 * USDC_UNIT));
+    }
+    t.env.ledger().set_timestamp(t.env.ledger().timestamp() + 3_601);
+    let (_, i, _) = large_dispute(&t);
+    let first = t.ramp.panel(&i);
+    // two jurors of the first panel rule the buyer out
+    t.ramp.vote(&first.get(0).unwrap(), &i, &false);
+    t.ramp.vote(&first.get(1).unwrap(), &i, &false);
+    sac.mint(&t.buyer, &(5 * USDC_UNIT));
+    t.ramp.appeal(&t.buyer, &i);
+    let second = t.ramp.panel(&i);
+    assert_eq!(second.len(), 3);
+    assert!(second.iter().all(|j| !first.contains(&j)));
+    // the first panel's jurors cannot take their stake and run before the appeal ends
+    assert_eq!(code(t.ramp.try_leave_panel(&first.get(0).unwrap())), Error::JurorBusy as u32);
+    t.ramp.vote(&second.get(0).unwrap(), &i, &true);
+    t.ramp.vote(&second.get(1).unwrap(), &i, &true);
+    // judged against the final outcome: the two who ruled wrongly lose 10%, paid to the two
+    // who got it right
+    for k in 0..2 {
+        assert_eq!(t.ramp.juror(&first.get(k).unwrap()).unwrap().stake, 9 * USDC_UNIT);
+        assert_eq!(t.ramp.juror(&second.get(k).unwrap()).unwrap().stake, 11 * USDC_UNIT);
+    }
+    t.ramp.leave_panel(&first.get(0).unwrap());
 }

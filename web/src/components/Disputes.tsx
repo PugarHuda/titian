@@ -6,7 +6,9 @@ import { walletClient } from "@/lib/ramp";
 import { connectWallet, signWith } from "@/lib/wallet";
 
 type Order = { intentId: number; recipient: string; caller: string; seller: string; amount: string; fiatDue: string; currency: string; rail: string; created: number; expires: number };
-type Detail = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] }; panel: string[] };
+type Ruling = { toBuyer: boolean; at: number; appellant: string | null; bond: number };
+type Detail = { evidence: { by: string; note: string; at: number }[]; votes: { buyer: string[]; seller: string[] }; panel: string[]; ruling: Ruling | null };
+const APPEAL_WINDOW = 86_400;
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export function Disputes() {
@@ -57,6 +59,19 @@ export function Disputes() {
     setBusy("");
   }
 
+  async function act(o: Order, what: "appeal" | "execute") {
+    setBusy(`${what}${o.intentId}`); setMsg(null);
+    try {
+      const c = await walletClient(addr, (xdr) => signWith(addr, xdr));
+      const tx = what === "appeal" ? await c.appeal({ by: addr, intent_id: BigInt(o.intentId) }) : await c.execute_ruling({ intent_id: BigInt(o.intentId) });
+      const sent = await tx.signAndSend();
+      setMsg({ ok: true, text: what === "appeal" ? `Appealed: a new panel, with none of the first jurors, will rule on order #${o.intentId}.` : `The ruling on order #${o.intentId} is executed.`, hash: sent.sendTransactionResponse?.hash });
+      load();
+    } catch (e) { setMsg({ ok: false, text: String((e as Error).message).slice(0, 240) }); }
+    setBusy("");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
   const inPool = !!addr && panel.pool.includes(addr);
   const who = (o: Order, a: string) => (a === o.seller ? "Seller" : a === o.recipient || a === o.caller ? "Buyer" : short(a));
   return (
@@ -90,9 +105,29 @@ export function Disputes() {
                     <p key={k} className="note-item"><b>{who(o, x.by)}:</b> {x.note}</p>
                   ))}
                   {d.evidence.length === 0 && <span style={{ fontSize: "0.8rem", color: "#9ba19f" }}>No notes yet.</span>}
+                  {d.ruling && (
+                    <p className="note">
+                      <b>Ruled: {d.ruling.toBuyer ? "pay the buyer" : "return to the seller"}.</b>{" "}
+                      {d.ruling.appellant
+                        ? `Appealed by the ${who(o, d.ruling.appellant).toLowerCase()} (bond ${d.ruling.bond} USDC): the panel above is new, and its ruling is final.`
+                        : now <= d.ruling.at + APPEAL_WINDOW
+                          ? `The ${d.ruling.toBuyer ? "seller" : "buyer"} can appeal until ${new Date((d.ruling.at + APPEAL_WINDOW) * 1000).toLocaleString()}.`
+                          : "The appeal window is over: anyone can execute it."}
+                    </p>
+                  )}
+                  {d.ruling && !d.ruling.appellant && addr && (
+                    <div className="actions">
+                      {now <= d.ruling.at + APPEAL_WINDOW && (d.ruling.toBuyer ? addr === o.seller : addr === o.recipient) && (
+                        <button className="btn ghost" disabled={!!busy} onClick={() => act(o, "appeal")}>Appeal (post 5% of the order)</button>
+                      )}
+                      {now > d.ruling.at + APPEAL_WINDOW && (
+                        <button className="btn light" disabled={!!busy} onClick={() => act(o, "execute")}>Execute the ruling</button>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
-              {member && !voted && (
+              {member && !voted && !(d?.ruling && !d.ruling.appellant) && (
                 <div className="actions">
                   <button className="btn light" disabled={!!busy} onClick={() => vote(o, true)}>Vote: pay the buyer</button>
                   <button className="btn ghost" disabled={!!busy} onClick={() => vote(o, false)}>Vote: return to the seller</button>
@@ -118,7 +153,15 @@ export function Disputes() {
             that order and never anyone who joined in the last hour. A majority ({Math.max(panel.k, 2)} of 3) executes: pay the buyer, or
             return the USDC to the seller. Nothing else is possible.
           </li>
-          <li>Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.</li>
+          <li>
+            Ruling for the buyer moves 10% of the order from the seller&apos;s bond ({panel.bondBps / 100}% of each offer) to the buyer.
+            If the bond is short, the insurance pool (20% of fees) pays the rest, by rule: no one decides it.
+          </li>
+          <li>
+            Orders of 100 USDC or more wait 24 hours after a ruling. The losing side can appeal once by posting 5% of the order: a new
+            panel with none of the first jurors rules, and that ruling is final. Jurors of both rounds are judged against it, so a first
+            panel that was overturned is the one that loses stake. The bond comes back if the appeal wins.
+          </li>
           <li>If the panel has not ruled 7 days after the order expired, anyone can return it to the seller. A valid proof settles it at any time.</li>
         </ol>
         <h2 className="mt">The juror pool</h2>

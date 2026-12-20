@@ -77,6 +77,11 @@ pub enum Error {
     EscrowPaid = 37,
     NotOptimistic = 38,
     Claimed = 39,
+    /// The panel has ruled: it waits out the appeal window, or the appeal round.
+    Ruled = 40,
+    /// No juror left to hear an appeal.
+    NoPanel = 41,
+    AppealClosed = 42,
 }
 
 /// Highest protocol fee the admin can ever set: 1%.
@@ -114,6 +119,13 @@ const JUROR_WARMUP: u64 = 3_600;
 /// Share of their stake a pool juror loses for voting against the ruling; it goes to the
 /// pool jurors who voted with it.
 const JUROR_SLASH_BPS: i128 = 1_000;
+/// Orders this large get an appeal window: a ruling executes only after APPEAL_WINDOW, and
+/// the losing side may appeal once to a fresh panel (Kleros, Bisq). Smaller orders execute at once.
+const APPEAL_MIN: i128 = 100 * USDC_UNIT;
+const APPEAL_WINDOW: u64 = 86_400;
+/// The appellant posts 5% of the order: refunded if the appeal overturns the ruling, otherwise
+/// it goes to the insurance pool.
+const APPEAL_BOND_BPS: i128 = 500;
 /// A seller with this many sales and no lost disputes posts half the bond.
 const TRUSTED_FILLS: u32 = 10;
 
@@ -267,6 +279,17 @@ pub struct Votes {
     pub seller: Vec<Address>,
 }
 
+/// A panel ruling on an order of at least APPEAL_MIN, waiting out its appeal window.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ruling {
+    pub to_buyer: bool,
+    pub at: u64,
+    /// Who appealed (none yet), and the bond they posted.
+    pub appellant: Option<Address>,
+    pub appeal_bond: i128,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Intent {
@@ -376,6 +399,10 @@ enum Key {
     Claimed(u64),
     /// USDC held back from fees to cover losses.
     Insurance,
+    Ruling(u64),
+    /// The first round's panel and votes, once an order is appealed.
+    FirstPanel(u64),
+    FirstVotes(u64),
 }
 
 #[contractevent]
@@ -392,6 +419,22 @@ pub struct PaymentClaimed {
     pub intent_id: u64,
     pub by: Address,
     pub until: u64,
+}
+
+#[contractevent]
+pub struct Ruled {
+    #[topic]
+    pub intent_id: u64,
+    pub to_buyer: bool,
+    pub final_at: u64,
+}
+
+#[contractevent]
+pub struct Appealed {
+    #[topic]
+    pub intent_id: u64,
+    pub by: Address,
+    pub bond: i128,
 }
 
 #[contractevent]
@@ -556,15 +599,21 @@ const TWAP_RECORDS: u32 = 5;
 /// Time-weighted average of the last few records (newest first): each price counts for as
 /// long as it was the current one, so one bad update cannot move the band.
 fn fair_price_e7(env: &Env, c: &Config, currency: &Symbol) -> i128 {
+    fair_price_opt(env, c, currency).unwrap_or_else(|| panic_with_error!(env, Error::NoOraclePrice))
+}
+
+/// The same, or None when the feed is missing, stale or failing: for callers that must not
+/// fail with the oracle (a buyer's proven remittance still settles).
+fn fair_price_opt(env: &Env, c: &Config, currency: &Symbol) -> Option<i128> {
     // Reflector quotes in USD, so it has no USD feed: a USD offer is priced against 1.00
     if *currency == soroban_sdk::symbol_short!("USD") {
-        return PRICE_SCALE;
+        return Some(PRICE_SCALE);
     }
     let o = ReflectorClient::new(env, &c.oracle);
     let now = env.ledger().timestamp();
     let asset = Asset::Other(currency.clone());
     let (mut sum_w, mut sum_pw, mut newest) = (0i128, 0i128, 0u64);
-    if let Some(ps) = o.prices(&asset, &TWAP_RECORDS) {
+    if let Some(ps) = o.try_prices(&asset, &TWAP_RECORDS).ok().and_then(|r| r.ok()).flatten() {
         let mut until = now;
         for p in ps.iter().take(TWAP_RECORDS as usize) {
             if p.price > 0 {
@@ -577,20 +626,18 @@ fn fair_price_e7(env: &Env, c: &Config, currency: &Symbol) -> i128 {
         }
     }
     if sum_w == 0 {
-        let p = o.lastprice(&asset).unwrap_or_else(|| panic_with_error!(env, Error::NoOraclePrice));
+        let p = o.try_lastprice(&asset).ok().and_then(|r| r.ok()).flatten()?;
         sum_w = 1;
         sum_pw = p.price;
         newest = p.timestamp;
     }
     // a feed that stopped updating must not keep pricing orders (forex pauses at weekends,
     // hence the long allowance)
-    if now > newest + ORACLE_MAX_AGE {
-        panic_with_error!(env, Error::NoOraclePrice);
+    if now > newest + ORACLE_MAX_AGE || sum_pw <= 0 {
+        return None;
     }
-    if sum_pw <= 0 {
-        panic_with_error!(env, Error::NoOraclePrice);
-    }
-    10i128.pow(o.decimals()) * PRICE_SCALE * sum_w / sum_pw
+    let d = o.try_decimals().ok().and_then(|r| r.ok())?;
+    Some(10i128.pow(d) * PRICE_SCALE * sum_w / sum_pw)
 }
 
 fn buyer_limit(env: &Env, c: &Config, recipient: &Address) -> i128 {
@@ -668,8 +715,9 @@ fn reward_coherence(env: &Env, winners: &Vec<Address>, losers: &Vec<Address>) {
     }
 }
 
-fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
-    let is_party = |a: &Address| *a == i.caller || *a == i.recipient || *a == o.seller;
+fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer, exclude: &Vec<Address>) -> Vec<Address> {
+    // an appeal is heard by jurors who did not sit on the first panel
+    let is_party = |a: &Address| *a == i.caller || *a == i.recipient || *a == o.seller || exclude.contains(a);
     let pool: Vec<Address> = env.storage().persistent().get(&Key::Pool).unwrap_or(Vec::new(env));
     let mut eligible = Vec::new(env);
     let now = env.ledger().timestamp();
@@ -715,6 +763,59 @@ fn draw_panel(env: &Env, c: &Config, i: &Intent, o: &Offer) -> Vec<Address> {
         }
     }
     panel
+}
+
+/// Carries out a final dispute outcome. Jurors of every round are judged against it, so a
+/// first panel overturned on appeal is the one slashed. A buyer the panel rules for gets 10%
+/// of the order from the seller's bond, and the insurance pool tops up what the bond lacks:
+/// the pool pays by rule, not by anyone's decision.
+fn execute(env: &Env, intent_id: u64, i: &Intent, to_buyer: bool) {
+    let c = cfg(env);
+    let t = token::Client::new(env, &c.usdc);
+    let me = env.current_contract_address();
+    // one pot across both rounds: a first panel that ruled against the final outcome pays the
+    // jurors who got it right, even if none of them sat on that first panel
+    let (mut won, mut lost) = (Vec::new(env), Vec::new(env));
+    for key in [Key::Votes(intent_id), Key::FirstVotes(intent_id)] {
+        if let Some(v) = env.storage().persistent().get::<Key, Votes>(&key) {
+            let (w, l) = if to_buyer { (v.buyer, v.seller) } else { (v.seller, v.buyer) };
+            won.append(&w);
+            lost.append(&l);
+        }
+    }
+    reward_coherence(env, &won, &lost);
+    let mut pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
+    if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
+        if let Some(by) = r.appellant {
+            if r.to_buyer != to_buyer { t.transfer(&me, &by, &r.appeal_bond) } else { pool += r.appeal_bond }
+        }
+    }
+    if !to_buyer {
+        env.storage().instance().set(&Key::Insurance, &pool);
+        return unwind(env, intent_id, i, true);
+    }
+    let mut o: Offer = load(env, &Key::Offer(i.offer_id));
+    let owed = i.amount * SLASH_BPS / 10_000;
+    let slash = o.bond.min(owed);
+    let topup = pool.min(owed - slash);
+    o.bond -= slash;
+    save(env, &Key::Offer(i.offer_id), &o);
+    env.storage().instance().set(&Key::Insurance, &(pool - topup));
+    let rk = Key::Rep(o.seller.clone());
+    let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
+    rep.lost += 1;
+    save(env, &rk, &rep);
+    // a panel ruling is not proof of payment: it does not raise the buyer's limit, so a
+    // captured panel cannot ratchet sock-puppet limits up
+    settle(env, intent_id, i, Bytes::from_slice(env, b"panel"), false);
+    if slash > 0 {
+        t.transfer(&me, &i.recipient, &slash);
+        BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(env);
+    }
+    if topup > 0 {
+        t.transfer(&me, &i.recipient, &topup);
+        InsurancePaid { to: i.recipient.clone(), amount: topup }.publish(env);
+    }
 }
 
 fn bump_rep(env: &Env, key: Key, amount: i128, secs: u64) {
@@ -769,7 +870,9 @@ fn settle(env: &Env, intent_id: u64, i: &Intent, payment_id: Bytes, proven: bool
         // floating at the oracle rate so it never goes stale, refundable after REMIT_TTL
         Some(w) => {
             let spec: ProviderSpec = load(env, &Key::Provider(w.provider.clone()));
-            let price_e7 = fair_price_e7(env, &c, &w.currency);
+            // the offer floats, so this is only its starting quote: with the oracle down the
+            // buyer's proven payment still settles, and the offer waits for the feed to return
+            let price_e7 = fair_price_opt(env, &c, &w.currency).unwrap_or(0);
             let id = next_id(env, Key::NextOffer);
             let offer = Offer {
                 seller: i.recipient.clone(),
@@ -819,7 +922,11 @@ fn close(env: &Env, intent_id: u64, i: &Intent) {
     env.storage().persistent().remove(&Key::Claimed(intent_id));
     env.storage().persistent().remove(&Key::Open(i.caller.clone(), i.recipient.clone()));
     // the case is over however it ended: its jurors are free to leave the pool again
-    let panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
+    let mut panel: Vec<Address> = env.storage().persistent().get(&Key::Panel(intent_id)).unwrap_or(Vec::new(env));
+    if let Some(first) = env.storage().persistent().get::<Key, Vec<Address>>(&Key::FirstPanel(intent_id)) {
+        panel.append(&first);
+    }
+    env.storage().persistent().remove(&Key::Ruling(intent_id));
     for a in panel.iter() {
         let jk = Key::Juror(a);
         if let Some(mut j) = env.storage().persistent().get::<Key, Juror>(&jk) {
@@ -1245,6 +1352,10 @@ impl Ramp {
         if i.disputed && env.ledger().timestamp() <= i.expires + DISPUTE_WINDOW {
             panic_with_error!(&env, Error::Disputed);
         }
+        // a ruled order ends by its ruling (execute_ruling), never by a timeout refund
+        if env.storage().persistent().has(&Key::Ruling(intent_id)) {
+            panic_with_error!(&env, Error::Ruled);
+        }
         if !i.disputed && env.storage().persistent().has(&Key::Claimed(intent_id)) {
             panic_with_error!(&env, Error::Claimed);
         }
@@ -1336,7 +1447,7 @@ impl Ramp {
         }
         i.disputed = true;
         save(&env, &Key::Intent(intent_id), &i);
-        let panel = draw_panel(&env, &cfg(&env), &i, &o);
+        let panel = draw_panel(&env, &cfg(&env), &i, &o, &Vec::new(&env));
         save(&env, &Key::Panel(intent_id), &panel);
         count(&env, |t| t.disputes += 1);
         set_ref(&env, &i, intent_id, RefState::Pending);
@@ -1377,6 +1488,11 @@ impl Ramp {
         if !panel.contains(&arbiter) {
             panic_with_error!(&env, Error::NotArbiter);
         }
+        if let Some(r) = env.storage().persistent().get::<Key, Ruling>(&Key::Ruling(intent_id)) {
+            if r.appellant.is_none() {
+                panic_with_error!(&env, Error::Ruled);
+            }
+        }
         // never fewer than a majority of the drawn panel, whatever arbiter_k says
         let k = c.arbiter_k.min(panel.len()).max(panel.len() / 2 + 1);
         let key = Key::Votes(intent_id);
@@ -1387,27 +1503,66 @@ impl Ramp {
         if to_buyer { v.buyer.push_back(arbiter.clone()) } else { v.seller.push_back(arbiter.clone()) }
         save(&env, &key, &v);
         VoteCast { intent_id, arbiter, to_buyer }.publish(&env);
-        if v.buyer.len() >= k {
-            let mut o: Offer = load(&env, &Key::Offer(i.offer_id));
-            let slash = o.bond.min(i.amount * SLASH_BPS / 10_000);
-            o.bond -= slash;
-            save(&env, &Key::Offer(i.offer_id), &o);
-            let rk = Key::Rep(o.seller.clone());
-            let mut rep: Reputation = env.storage().persistent().get(&rk).unwrap_or_default();
-            rep.lost += 1;
-            save(&env, &rk, &rep);
-            reward_coherence(&env, &v.buyer, &v.seller);
-            // a panel ruling is not proof of payment: it does not raise the buyer's limit, so a
-            // captured panel cannot ratchet sock-puppet limits up
-            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"panel"), false);
-            if slash > 0 {
-                token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &i.recipient, &slash);
-                BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(&env);
-            }
-        } else if v.seller.len() >= k {
-            reward_coherence(&env, &v.seller, &v.buyer);
-            unwind(&env, intent_id, &i, true);
+        let decided = if v.buyer.len() >= k { true } else if v.seller.len() >= k { false } else { return };
+        // a large order's first ruling waits out the appeal window; an appeal round's is final
+        if i.amount >= APPEAL_MIN && !env.storage().persistent().has(&Key::Ruling(intent_id)) {
+            let now = env.ledger().timestamp();
+            save(&env, &Key::Ruling(intent_id), &Ruling { to_buyer: decided, at: now, appellant: None, appeal_bond: 0 });
+            Ruled { intent_id, to_buyer: decided, final_at: now + APPEAL_WINDOW }.publish(&env);
+            return;
         }
+        execute(&env, intent_id, &i, decided);
+    }
+
+    /// The losing side of a ruling on a large order appeals once, within APPEAL_WINDOW, by
+    /// posting APPEAL_BOND_BPS of the order. A new panel that shares no juror with the first
+    /// one rules again, and that ruling is final.
+    pub fn appeal(env: Env, by: Address, intent_id: u64) {
+        by.require_auth();
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let o: Offer = load(&env, &Key::Offer(i.offer_id));
+        let rk = Key::Ruling(intent_id);
+        let mut r: Ruling = env.storage().persistent().get(&rk).unwrap_or_else(|| panic_with_error!(&env, Error::NotDisputed));
+        let loser = if r.to_buyer { by == o.seller } else { by == i.recipient || by == i.caller };
+        if !loser {
+            panic_with_error!(&env, Error::NotParty);
+        }
+        if r.appellant.is_some() || env.ledger().timestamp() > r.at + APPEAL_WINDOW {
+            panic_with_error!(&env, Error::AppealClosed);
+        }
+        let c = cfg(&env);
+        let first: Vec<Address> = load(&env, &Key::Panel(intent_id));
+        let panel = draw_panel(&env, &c, &i, &o, &first);
+        if panel.is_empty() {
+            panic_with_error!(&env, Error::NoPanel);
+        }
+        let bond = i.amount * APPEAL_BOND_BPS / 10_000;
+        token::Client::new(&env, &c.usdc).transfer(&by, &env.current_contract_address(), &bond);
+        let votes: Votes = load(&env, &Key::Votes(intent_id));
+        save(&env, &Key::FirstVotes(intent_id), &votes);
+        save(&env, &Key::FirstPanel(intent_id), &first);
+        save(&env, &Key::Panel(intent_id), &panel);
+        env.storage().persistent().remove(&Key::Votes(intent_id));
+        r.appellant = Some(by.clone());
+        r.appeal_bond = bond;
+        save(&env, &rk, &r);
+        Appealed { intent_id, by, bond }.publish(&env);
+    }
+
+    /// Anyone executes a ruling once its appeal window passed unappealed, or, if the appeal
+    /// panel never reaches a majority, the first ruling once DISPUTE_WINDOW past expiry ends.
+    pub fn execute_ruling(env: Env, intent_id: u64) {
+        let i: Intent = load(&env, &Key::Intent(intent_id));
+        let r: Ruling = env.storage().persistent().get(&Key::Ruling(intent_id)).unwrap_or_else(|| panic_with_error!(&env, Error::NotDisputed));
+        let now = env.ledger().timestamp();
+        let due = match r.appellant {
+            None => now > r.at + APPEAL_WINDOW,
+            Some(_) => now > i.expires.max(r.at) + DISPUTE_WINDOW,
+        };
+        if !due {
+            panic_with_error!(&env, Error::Ruled);
+        }
+        execute(&env, intent_id, &i, r.to_buyer);
     }
 
     // ---- juror pool ----
@@ -1576,24 +1731,13 @@ impl Ramp {
         EscrowResolved { escrow, to, amount }.publish(&env);
     }
 
-    /// Admin pays a loss from the insurance pool (e.g. a buyer the panel wronged). Bounded by
-    /// what the pool holds; every payout is an event.
-    pub fn cover(env: Env, to: Address, amount: i128) {
-        let c = cfg(&env);
-        c.admin.require_auth();
-        let pool: i128 = env.storage().instance().get(&Key::Insurance).unwrap_or(0);
-        if amount <= 0 || amount > pool {
-            panic_with_error!(&env, Error::BadAmount);
-        }
-        env.storage().instance().set(&Key::Insurance, &(pool - amount));
-        token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &to, &amount);
-        InsurancePaid { to, amount }.publish(&env);
-    }
-
     // ---- views ----
 
     pub fn insurance(env: Env) -> i128 {
         env.storage().instance().get(&Key::Insurance).unwrap_or(0)
+    }
+    pub fn ruling(env: Env, intent_id: u64) -> Option<Ruling> {
+        env.storage().persistent().get(&Key::Ruling(intent_id))
     }
     pub fn claimed_until(env: Env, intent_id: u64) -> Option<u64> {
         env.storage().persistent().get(&Key::Claimed(intent_id))

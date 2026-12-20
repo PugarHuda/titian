@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { json } from "@/lib/http";
 import { contractEvents } from "@/lib/events";
 
-const KINDS = new Set(["intent_fulfilled", "bond_slashed", "vote_cast", "intent_disputed"]);
+const KINDS = new Set(["intent_fulfilled", "bond_slashed", "vote_cast", "intent_disputed", "ruled", "appealed"]);
 
 export async function GET() {
   await connection();
@@ -15,7 +15,7 @@ export async function GET() {
       tx,
       at,
       recipient: v.recipient ?? null,
-      amount: v.amount !== undefined ? Number(v.amount) / 1e7 : null,
+      amount: v.amount !== undefined ? Number(v.amount) / 1e7 : v.bond !== undefined ? Number(v.bond) / 1e7 : null,
       by: v.payment_id !== undefined ? Buffer.from(v.payment_id as Uint8Array).toString("utf8") : (v.arbiter ?? v.by ?? v.seller ?? null),
       toBuyer: v.to_buyer ?? null,
     }));

@@ -19,6 +19,10 @@ function describe(e: Ev): string {
       return `panel member ${short(e.by!)} voted to ${e.toBuyer ? "pay the buyer" : "return to the seller"}`;
     case "intent_disputed":
       return `frozen by ${short(e.by!)}`;
+    case "ruled":
+      return `panel ruled to ${e.toBuyer ? "pay the buyer" : "return to the seller"}: open to appeal for 24 hours`;
+    case "appealed":
+      return `appealed by ${short(e.by!)} with a ${e.amount} USDC bond: a new panel rules`;
     default:
       return e.kind;
   }
