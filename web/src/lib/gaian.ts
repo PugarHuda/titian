@@ -56,12 +56,14 @@ async function userFor(account: string, country: string): Promise<string> {
   return userId;
 }
 
-type Market = { country: string; status: string };
+type Market = { status: string; rejectReason?: string };
 async function waitApproved(userId: string, country: string) {
   for (let n = 0; n < 15; n++) {
-    const m = await call<Market[] | { markets: Market[] }>("GET", `/api/v2/users/${userId}/markets`);
-    const list = Array.isArray(m) ? m : m.markets ?? [];
-    if (list.find((x) => x.country === country)?.status === "APPROVED") return;
+    // { markets: { BR: { status }, VN: …, … } }: keyed by country
+    const { markets } = await call<{ markets: Record<string, Market> }>("GET", `/api/v2/users/${userId}/markets`);
+    const m = markets?.[country];
+    if (m?.status === "APPROVED") return;
+    if (m?.status === "REJECTED") throw new Error(`Gaian rejected ${country} for this user: ${m.rejectReason ?? "no reason given"}`);
     await new Promise((r) => setTimeout(r, 2000));
   }
   throw new Error(`Gaian has not approved ${country} for this user yet, try again in a minute`);

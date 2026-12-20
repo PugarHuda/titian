@@ -49,8 +49,8 @@ flowchart TD
 
 **One minute instead:** https://titian-six.vercel.app/judge → **Run the whole tour**. It plays a new user on testnet:
 a test wallet reserves a seller's USDC, tries the five attacks below (the contract refuses each and names the
-check), settles with a proof, opens a dispute on a second order, and cashes out through SEP-6, linking every
-transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
+check), settles with a proof, opens a dispute on a second order, cashes out through SEP-6, and spends USDC on a
+Brazilian PIX QR code through Gaian, linking every transaction. A recording of one run (86 s, no narration): https://youtu.be/nLsOD7AY-Z4 (also [`docs/judge-mode.mp4`](docs/judge-mode.mp4)). The steps
 below do the same by hand.
 
 1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
@@ -349,6 +349,7 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
 | SEP-31 receive, classic payments with hash memos, account data entries | `web/src/app/sep31`, `web/src/lib/sep31.ts` |
+| Gaian v2 API (PIX QR, `chainId` 148, USDC on Stellar) | spend the USDC at any PIX merchant: Gaian builds the Stellar payment, the buyer signs it (`web/src/lib/gaian.ts`) |
 | Fee and reserve sponsorship | a buyer never pays a Soroban fee: the anchor submits the reserve, proof and dispute transactions, and CAP-33 sponsors a new buyer's trustline. In judge mode the test wallet signs only its SEP-10 challenge and classic payments |
 | The anchor's SEP-1 `SIGNING_KEY` as an attestation key | `/api/attest?a=G…`: an account's seller and buyer record, signed, so another app can check it without reading Soroban |
 
@@ -384,6 +385,26 @@ why there is no IDR rail.
    protocol (SEP-1 → SEP-10 → SEP-24 → reserve → prove → poll status). `node web/scripts/smoke.ts` runs, on testnet, a
    purchase by a sponsored 0-XLM buyer, a remittance that becomes a BRL cash-out offer, and a dispute with a note,
    two panel votes and a slashed bond.
+
+## Gaian: pay any PIX QR code with the USDC (sponsored track)
+
+A buyer who got USDC on Titian can spend it at a shop without selling it back first: Titian quotes a PIX QR code
+through [Gaian](https://gaian.network)'s v2 API and the buyer's wallet signs the USDC payment Gaian builds.
+
+1. `POST /api/v2/users`, `/users/{id}/wallets` (the buyer's Stellar address), `/users/{id}/kyc`, then poll
+   `/users/{id}/markets` until `BR` is `APPROVED`. One Gaian user per Stellar account, cached for 30 days.
+2. `POST /api/v2/quote` with the QR string, `chainId: 148` (Stellar) and `settlementCurrency: "USDC"`, then
+   `POST /api/v2/orders`, which returns an unsigned Stellar transaction with Gaian's memo.
+3. The wallet signs and submits it; `POST /api/v2/orders/{id}/verify` with the hash, then `GET /api/v2/orders/{id}`
+   until it is `completed`.
+
+Every request is HMAC-SHA256 signed ([`web/src/lib/gaian.ts`](web/src/lib/gaian.ts), test in
+[`web/test/rules.test.ts`](web/test/rules.test.ts)); the route is [`/api/gaian`](web/src/app/api/gaian/route.ts),
+behind a SEP-10 session and a rate limit. Judge mode runs it as its last step. On 2026-12-20 it paid Gaian's 25 BRL
+sandbox PIX code with 4.79 USDC in
+[`153fed9f…`](https://stellar.expert/explorer/testnet/tx/153fed9f4e8013dbfebbb4e6339a3d4726e5ceffb10a606233e6ae756336b5e4),
+and Gaian reported the order `completed`. **Simulated:** Gaian's sandbox fakes the PIX payout and the KYC (the app
+sends Gaian's test identity, and refuses to outside the sandbox, where the user goes through Gaian's hosted KYC).
 
 ## What is real and what is simulated
 
