@@ -34,3 +34,14 @@ test("Gaian signature keeps base64 padding and depends on the query", () => {
   assert.doesNotMatch(a, /[+/]/);
   assert.notEqual(a, b);
 });
+
+test("the refill policy in the repo names no real key, and denies the anchor key every other destination", async () => {
+  const { default: p } = await import("../src/lib/fystack-policy.json", { with: { type: "json" } });
+  const all = p.rules.map((r: { condition: string }) => r.condition).join(" ");
+  assert.doesNotMatch(all, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/); // ids are placeholders
+  assert.match(all, /\{ANCHOR_KEY\}/);
+  const deny = p.rules.find((r: { effect: string; condition: string }) => r.effect === "DENY" && r.condition.includes("!= '{HOT}'"));
+  assert.ok(deny, "a DENY rule must block the anchor key from any address but the hot account");
+  const allow = p.rules.find((r: { effect: string }) => r.effect === "ALLOW")!;
+  assert.match(allow.condition, /withdrawal\.amount <= \d+/); // auto-approval is capped
+});
