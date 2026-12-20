@@ -52,6 +52,10 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.": "Wallet-mu mengirim USDC ke akun anchor Titian, yang lalu mendaftarkannya sebagai penawaran pencairan ke rekeningmu. Anchor memegangnya hanya beberapa detik sampai terdaftar; kalau dalam dua hari tidak ada pembeli yang membayarmu, USDC kembali ke wallet-mu.",
     Currency: "Mata uang", "Your account that buyers pay": "Rekeningmu yang dibayar pembeli", "Get payment instructions": "Dapatkan instruksi pembayaran",
     "Sign in my wallet (SEP-7)": "Tanda tangani di wallet-ku (SEP-7)", "Copy the link": "Salin link",
+    "No seller has USDC listed right now. List some on the Sell page.": "Belum ada penjual yang mendaftarkan USDC. Daftarkan di halaman Jual.",
+    "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Belum ada penjual P2P yang bisa memenuhi jumlah ini. Anchor berlisensi di Stellar juga menjual USDC:",
+    "Stellar Anchor Directory": "Direktori Anchor Stellar",
+    "Judge mode: all of it in a minute": "Mode juri: semuanya dalam satu menit",
     "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
@@ -95,6 +99,10 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.": "Sua carteira envia o USDC para a conta da âncora da Titian, que o lista como oferta de saque para sua conta. A âncora o guarda só alguns segundos até listar; se ninguém pagar você em dois dias, ele volta para sua carteira.",
     Currency: "Moeda", "Your account that buyers pay": "Sua conta que os compradores pagam", "Get payment instructions": "Receber instruções de pagamento",
     "Sign in my wallet (SEP-7)": "Assinar na minha carteira (SEP-7)", "Copy the link": "Copiar o link",
+    "No seller has USDC listed right now. List some on the Sell page.": "Nenhum vendedor tem USDC listado agora. Liste na página Vender.",
+    "No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:": "Nenhum vendedor P2P cobre esse valor agora. Âncoras licenciadas na Stellar também vendem USDC:",
+    "Stellar Anchor Directory": "Diretório de Âncoras Stellar",
+    "Judge mode: all of it in a minute": "Modo jurado: tudo em um minuto",
     "Sell to buyers": "Vender para compradores", "Cash out to my bank": "Sacar para minha conta", "Connect your wallet": "Conecte sua carteira",
   },
 };

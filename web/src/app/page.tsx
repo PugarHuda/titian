@@ -18,7 +18,8 @@ export default function Home() {
               transfer, and the contract releases your USDC. No exchange account and no anchor needed in your country.
             </p>
             <Link href="/buy" className="btn" data-i18n="">Open the app</Link>{" "}
-            <Link href="#how" className="btn ghost" data-i18n="">See how it settles</Link>
+            <Link href="#how" className="btn ghost" data-i18n="">See how it settles</Link>{" "}
+            <Link href="/judge" className="btn ghost" data-i18n="">Judge mode: all of it in a minute</Link>
             <div className="hero-proof">
               <div><strong>On-chain</strong>proof check: attestor signature and every field</div>
               <div><strong>SEP-24</strong>works inside any Stellar wallet that does deposits</div>

@@ -348,7 +348,14 @@ export function BuyFlow({
 
               <div className="list" role="group" aria-label="Sellers">
                 {offers === null && <p className="sub mt">{t("Loading sellers from the contract…")}</p>}
-                {offers?.length === 0 && <p className="sub mt">No seller has USDC listed right now. List some on the Sell page.</p>}
+                {offers?.length === 0 && <p className="sub mt">{t("No seller has USDC listed right now. List some on the Sell page.")}</p>}
+                {/* no peer can fill it: point to licensed anchors rather than a dead end */}
+                {offers !== null && !inCur.some((o) => fits(o, want)) && (
+                  <p className="sub mt">
+                    {t("No peer seller can fill this amount right now. Licensed anchors on Stellar sell USDC too:")}{" "}
+                    <a href="https://anchors.stellar.org" target="_blank" rel="noreferrer">{t("Stellar Anchor Directory")}</a>.
+                  </p>
+                )}
                 {(showAll ? inCur : offer ? [offer] : []).map((o) => (
                   <button key={o.id} type="button" className="item" aria-pressed={o.id === offer?.id} onClick={() => setOfferId(o.id)}>
                     <span>

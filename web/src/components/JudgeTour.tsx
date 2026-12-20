@@ -1,0 +1,105 @@
+"use client";
+// The whole product in one run, for a judge with two minutes: a test wallet buys USDC with a
+// bank-transfer proof, tries five ways to cheat the contract, opens a dispute, and cashes out
+// through SEP-6. Every step calls the same public endpoints a wallet or the app uses, and
+// links what it did on-chain.
+import { useState } from "react";
+import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
+import { signIn } from "@/lib/wallet";
+
+type Row = { title: string; text: string; ok?: boolean; link?: [string, string] };
+type Offer = { id: number; currency: string; available: number; min: number; max: number; paused: boolean; gated: boolean };
+const ATTACKS = ["underpay", "stranger", "other", "old", "forge"] as const;
+
+const post = async <T,>(url: string, body: unknown): Promise<T> => {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+  if (r.error) throw new Error(r.error);
+  return r;
+};
+
+export function JudgeTour() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const add = (r: Row) => setRows((x) => [...x, r]);
+
+  async function run() {
+    setRows([]); setErr(""); setBusy(true);
+    try {
+      // 1. a wallet, as a new user would have
+      const kp = Keypair.random();
+      const h = new Horizon.Server(HORIZON_URL);
+      const usdc = new Asset("USDC", USDC_ISSUER);
+      if (!(await fetch(`https://friendbot.stellar.org?addr=${kp.publicKey()}`)).ok) throw new Error("Friendbot did not fund the account, try again");
+      const setup = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+        .addOperation(Operation.changeTrust({ asset: usdc }))
+        .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "500", destination: kp.publicKey(), destAsset: usdc, destAmount: "10" }))
+        .setTimeout(120).build();
+      setup.sign(kp);
+      await h.submitTransaction(setup);
+      const jwt = await signIn(kp.publicKey(), async (xdr) => { const t = TransactionBuilder.fromXDR(xdr, PASSPHRASE); t.sign(kp); return t.toXDR(); });
+      add({ title: "Test wallet", text: `${kp.publicKey().slice(0, 6)}… funded, 10 test USDC from the DEX, signed in with SEP-10.`, ok: true, link: [`${EXPERT}/account/${kp.publicKey()}`, "account"] });
+
+      // 2. reserve a seller's USDC
+      const { offers } = await fetch("/api/offers").then((r) => r.json()) as { offers: Offer[] };
+      const fit = (n: number) => offers.find((o) => o.currency === "EUR" && o.gated && !o.paused && o.available >= n && n >= o.min && (!o.max || n <= o.max));
+      const offer = fit(5);
+      if (!offer) throw new Error("no EUR seller can fill 5 USDC right now");
+      const i = await post<{ intentId: number; fiatDue: string; currency: string; payee: string; hash?: string }>("/api/reserve", { token: jwt, offerId: offer.id, amount: "5" });
+      add({ title: "Reserve", text: `Order #${i.intentId}: 5 USDC locked for an hour. Pay ${i.fiatDue} ${i.currency} to ${i.payee}.`, ok: true, link: i.hash ? [`${EXPERT}/tx/${i.hash}`, "transaction"] : undefined });
+
+      // 3. five ways to cheat; the contract refuses each, and says which check failed
+      for (const a of ATTACKS) {
+        const v = await post<{ attack: string; verdict: string }>("/api/tamper", { intentId: i.intentId, attack: a, token: jwt });
+        add({ title: `Cheat: ${v.attack}`, text: `Contract: ${v.verdict}`, ok: !v.verdict.startsWith("accepted") });
+      }
+
+      // 4. the honest proof settles it
+      const p = await post<{ hash: string }>("/api/prove-demo", { intentId: i.intentId });
+      add({ title: "Prove", text: "A signed record of the transfer (the demo rail; the PayPal rail is the real one) settles the order: the USDC goes to the wallet.", ok: true, link: [`${EXPERT}/tx/${p.hash}`, "settlement"] });
+
+      // 5. a second order where the buyer says the proof fails: frozen for the panel
+      const j = await post<{ intentId: number }>("/api/reserve", { token: jwt, offerId: (fit(2) ?? offer).id, amount: "2" });
+      const d = await post<{ hash?: string }>("/api/dispute", { token: jwt, intentId: j.intentId });
+      add({ title: "Dispute", text: `Order #${j.intentId} frozen: a staked 2-of-3 panel now decides, buyer or seller, nowhere else.`, ok: true, link: d.hash ? [`${EXPERT}/tx/${d.hash}`, "transaction"] : ["/disputes", "disputes"] });
+
+      // 6. cash out the way an API wallet does it (SEP-6): USDC to the anchor with a memo
+      const auth = { authorization: `Bearer ${jwt}` };
+      const w = await fetch("/sep6/withdraw?asset_code=USDC&funding_method=PIX&amount=5&dest=" + encodeURIComponent(`pix:judge-${Date.now()}@titian.demo`), { headers: auth }).then((r) => r.json());
+      if (w.error) throw new Error(w.error);
+      const pay = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+        .addOperation(Operation.payment({ destination: w.account_id, asset: usdc, amount: "5" }))
+        .addMemo(Memo.hash(Array.from(atob(w.memo), (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")))
+        .setTimeout(60).build();
+      pay.sign(kp);
+      await h.submitTransaction(pay);
+      let s = { status: "pending_user_transfer_start", message: "", more_info_url: "" };
+      for (let k = 0; k < 20 && s.status === "pending_user_transfer_start"; k++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        s = (await fetch(`/sep6/transaction?id=${w.id}`, { headers: auth }).then((r) => r.json())).transaction;
+      }
+      add({ title: "Cash out (SEP-6)", text: `${s.status.replaceAll("_", " ")}: ${s.message}`, ok: s.status === "pending_external", link: s.more_info_url ? [s.more_info_url, "offer"] : undefined });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <button type="button" className="btn light wide" disabled={busy} onClick={run}>{busy ? "Running on testnet…" : rows.length ? "Run it again" : "Run the whole tour"}</button>
+      <ol className="checks mt" aria-live="polite">
+        {rows.map((r, k) => (
+          <li key={k}>
+            <b className={r.ok === false ? "err" : "okmsg"}>{r.ok === false ? "✗" : "✓"} {r.title}</b> {r.text}{" "}
+            {r.link && <a href={r.link[0]} target="_blank" rel="noreferrer">{r.link[1]}</a>}
+          </li>
+        ))}
+      </ol>
+      {busy && <p className="note">Each step waits for Stellar testnet; the whole tour takes about a minute.</p>}
+      {err && <p className="err" role="alert">{err}</p>}
+    </section>
+  );
+}
