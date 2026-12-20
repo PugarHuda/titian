@@ -105,6 +105,9 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
 
   // the wallet's view of a withdrawal started by the test wallet on /withdraw
   const [w24Status, setW24Status] = useState<{ status: string; message?: string } | null>(null);
+  // SEP-7: the wallet that opened /withdraw signs the offer itself, from a web+stellar:tx link or QR
+  const [sep7Mode, setSep7Mode] = useState(false);
+  const [sep7, setSep7] = useState<string | null>(null);
   useEffect(() => {
     if (!w24) return;
     const saved = sessionStorage.getItem(`titian:test:${w24.account}`);
@@ -170,6 +173,13 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         premium_bps: floating ? Math.round(Number(premium) * 100) : undefined,
       },
     });
+    if (sep7Mode) {
+      const xdr = tx.built!.toXDR();
+      const uri = `web+stellar:tx?xdr=${encodeURIComponent(xdr)}&network_passphrase=${encodeURIComponent(PASSPHRASE)}&msg=${encodeURIComponent(`Titian: list ${amount} USDC as a cash-out offer`)}`;
+      // ponytail: no QR, a Soroban transaction this size (~2.9 kB) does not fit in one
+      setSep7(uri);
+      return { text: "Open the link with the wallet that started this withdrawal: it signs and submits the offer as built here, and your wallet's withdrawal status follows it." };
+    }
     const sent = await tx.signAndSend();
     return {
       text: mode === "cashout"
@@ -239,6 +249,11 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         <h2>Connect your wallet</h2>
         <p className="sub">Listing USDC needs a wallet that can sign on testnet: Freighter, xBull, Lobstr, Albedo, Hana and others work.</p>
         <button className="btn light wide" onClick={connect}>Connect a wallet</button>
+        {w24 && (
+          <button type="button" className="btn ghost wide mt" onClick={() => { setSep7Mode(true); setAddr(w24.account); refresh(w24.account); }}>
+            My wallet cannot sign here: give me a SEP-7 link
+          </button>
+        )}
         {msg && <p className="err" role="alert">{msg.text}</p>}
       </div>
     );
@@ -329,6 +344,12 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         <button className="btn light wide mt" disabled={!!busy || !payee.trim() || !Number(amount)} onClick={createOffer}>
           {busy === "offer" ? "Locking USDC…" : mode === "sell" ? `Lock ${amount} USDC and list it` : `Cash out ${amount} USDC`}
         </button>
+        {sep7 && (
+          <div className="note mt">
+            <a href={sep7}>Sign in my wallet (SEP-7)</a>{" "}
+            <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(sep7)}>Copy the link</button>
+          </div>
+        )}
         {msg && (
           <p className={msg.ok ? "okmsg" : "err"} role="status">
             {msg.text} {msg.hash && <a href={`${EXPERT}/tx/${msg.hash}`} target="_blank" rel="noreferrer">View transaction</a>}
