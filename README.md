@@ -23,7 +23,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
 5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
-6. `cargo test` in `contracts/ramp` (41 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
+6. `cargo test` in `contracts/ramp` (46 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
    against Reclaim's public attestor, and one of those is a PayPal payment.
 7. **A real rail, end to end:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #0 was paid with a real
    2.00 USD sandbox payment (`4TM81495GT504034U`). Reclaim's public attestor proved it, and the contract checked the
@@ -106,7 +106,8 @@ signature verifies unchanged, and changing the context breaks it.
 | Escrow invariant | A randomised test runs 600 steps of every entry point (offers, orders, proofs, releases, disputes, votes, expiries, withdrawals, remittances) and checks after each step that the contract's USDC balance equals the sum of every offer's available, locked and bond amounts plus juror stakes and the insurance pool. `/stats` runs the same check live against testnet. Test: `escrow_always_backs_every_offer`. |
 | Juror pool | Anyone with a clean record can stake USDC (`join_panel`, 10 USDC on testnet) to sit on dispute panels. Each dispute draws 3 jurors with the Soroban PRNG, in proportion to stake, never the buyer, the caller or the seller, and the standing arbiters only fill empty seats. A juror is drawn only after an hour in the pool (days in production), so nobody can join just before disputing their own order, and a ruling always needs a majority of the drawn panel. A pool juror who votes against the ruling loses 10% of their stake to the pool jurors who voted with it (Kleros-style coherence), so the honest vote is the paying one. A juror cannot withdraw the stake while on an open case. The pool holds 30 jurors, so a dispute's ledger footprint stays bounded. When it is full, a stake at least 10% higher replaces the lowest-staked juror with no open case, who is refunded. Every stake stays locked for the warmup, so cheap accounts can neither lock the pool nor flush honest jurors out of it. Test: `staked_jurors_are_drawn_for_disputes`. |
 | "I paid", without a proof (opt-in) | For rails that have no zkTLS provider yet, a seller can let an offer accept the buyer's word (`set_optimistic`, 1 hour to 7 days; 6 hours from `/sell`). The buyer's `claim_paid` starts the window, fixed at that moment. If the seller does not dispute it in time, anyone calls `finalize` and the USDC goes to the buyer. If they do, the panel decides as for any dispute. A claimed order can no longer be cancelled out from under the buyer, and it stays open until the window ends, so a claim made just before expiry still gives the seller the whole window to object. This is UMA's optimistic assertion, applied to one bank transfer. Test: `optimistic_claims_settle_unless_the_seller_objects`. |
-| Insurance pool | 20% of every protocol fee stays in the contract (`insurance`). The admin can pay a loss from it (`cover`), never more than it holds, and every payout is an event. `/stats` shows it in the proof of reserves. Test: `insurance_pool_pays_out_only_what_it_holds`. |
+| Insurance pool | 20% of every protocol fee stays in the contract (`insurance`). It pays by rule only: when the panel rules for a buyer and the seller's bond cannot cover the 10% owed, the pool pays the rest, up to what that seller's own sales paid into it. A seller and buyer acting together can only get back insurance they funded, never drain it. No admin can pay from it (`cover` was removed). `/stats` shows it in the proof of reserves. Tests: `insurance_tops_up_a_missing_bond_by_rule`, `colluding_pairs_cannot_drain_the_insurance_pool`. |
+| Appeals (orders of 100 USDC or more) | A ruling on a large order waits 24 hours (`ruling`, event `ruled`). In that window the losing side can `appeal` once by posting 5% of the order. A new panel rules, at least as large as the first and sharing none of its jurors, and its ruling is final. Jurors of both rounds are judged against that final outcome, so a first panel that was overturned is the one that loses stake, and the bond comes back if the appeal wins. Nobody can end a ruled order around the ruling: the seller cannot release it by hand, and it is never refunded by timeout. Unappealed rulings are executed by anyone (`execute_ruling`). Tests: `large_orders_can_appeal_to_a_fresh_panel`, `an_overturned_first_panel_is_the_one_slashed`, `an_unappealed_ruling_executes_after_the_window`. |
 | Cooldown for no-shows | An order that expires unpaid, or that the panel returns to the seller, is a strike on the buyer. Three strikes within 24 hours and the account cannot open orders until the window passes. Test: `buyers_who_never_pay_cool_down`. |
 | Buyer limits | A new account can reserve up to 100 USDC. Each purchase settled by a proof or by the panel adds 100, up to 1,000. A seller's manual release does not count, so a seller cannot raise a sock-puppet buyer's limit. This bounds how much liquidity one fresh account can lock without paying. |
 | Protocol fee | 0.25% of released USDC, capped at 1% in the contract. If the fee cannot be delivered (say `fee_to` loses its trustline), it is waived, so nothing the admin does can block a buyer's release. |
@@ -120,7 +121,7 @@ signature verifies unchanged, and changing the context breaks it.
 |---|---|---|
 | Reclaim attestors (k of n per rail) | sign that a TLS session showed a transfer | release USDC for a transfer to someone else, for another order, below the amount, older than the order, or twice |
 | The anchor (Titian's server) | reveal the payee to the buyer who reserved; rate-limit orders on gated offers; release a Trustless Work escrow (it holds the release roles, and does so after `prove_escrow`); freeze an unpaid escrow | move USDC in the Titian contract; send a Trustless Work escrow to anyone but its buyer; decide where a frozen escrow goes |
-| The admin key | add rails and set fees (capped at 1%); pay from the insurance pool | change the rules of an existing offer; take escrowed USDC |
+| The admin key | add rails and set fees (capped at 1%) | change the rules of an existing offer; take escrowed USDC |
 | The dispute panel (k of the drawn jurors) | send a frozen order to its buyer or back to its seller | send it anywhere else |
 | The seller | release by hand; dispute an order or an "I paid" | take back USDC under an open order |
 | Nobody | | stop a buyer with a valid proof from being paid |
@@ -363,7 +364,6 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
     which is worse for the buyer than picking the one cheapest seller that can fill it.
   - A buyer deposit: web orders are opened by the anchor for wallets that only sign SEP-10, so the buyer cannot post a
     deposit without a second signature. Buyer limits and the no-show cooldown bound the same griefing.
-  - Appeals: a ruling pays out immediately. An appeal round would need the funds held after the first ruling.
   - SEP-31 callbacks and SEP-6: both need a process that runs on its own or stored state, which this anchor avoids.
     Sending anchors poll `GET /sep31/transactions/:id`, which is what moves a payout forward.
   - Web push for sellers: needs stored subscriptions. Instead, every new order is pushed to the seller's
@@ -391,9 +391,21 @@ and the contract was redeployed:
 - **Medium: strangers spending a buyer's record.** Anyone could open orders in another buyer's name, earning that
   buyer strikes or borrowing their limit. The recipient now signs too, unless the offer's gate (the anchor, after
   SEP-10) opens the order.
-- **High, partly addressed: jury capture.** Sock-puppet jurors could rule for each other's fake orders and ratchet up
-  buyer limits. A panel ruling no longer counts toward a buyer's limit. Outstaking honest jurors is still possible,
-  so the testnet pool is called out as team-run above, and an appeal window is the next step.
+- **High, addressed: jury capture.** Sock-puppet jurors could rule for each other's fake orders and ratchet up buyer
+  limits.
+  - A panel ruling no longer counts toward a buyer's limit.
+  - Large orders can be appealed to a fresh panel, and a captured first panel that is overturned loses its stake.
+  - Outstaking every honest juror in both rounds is still possible with enough money, so the testnet pool is called
+    out as team-run above.
+- **Second pass, on the appeal code itself**, all fixed and tested:
+  - The insurance top-up could be drained by a colluding seller and buyer; it is now capped by the seller's own
+    contributions.
+  - A seller could dodge a ruling by releasing by hand.
+  - An appeal bond could be stranded if a late proof settled the order.
+  - An appeal panel could be smaller than the panel it overturns.
+- **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
+  stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
+  `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
 
 ## Things we learned the hard way
 

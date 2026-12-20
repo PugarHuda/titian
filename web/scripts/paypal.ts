@@ -3,6 +3,11 @@
 //   node scripts/paypal.ts hash                      provider hash to register with set_provider
 //   node scripts/paypal.ts prove <intentId> <txId>   prove a sent payment and settle the order
 //
+// A buyer needs no Titian secret: the claim's owner key is made on the spot unless the project
+// .env has RECLAIM_PRIVATE_KEY, and the proof goes to the site's public relay
+// (/api/reclaim/callback), which submits it to `fulfill`. The contract re-checks everything, so
+// the relay is trusted with nothing. `--local` submits it with the team's anchor key instead.
+//
 // `prove` reads the buyer's sandbox.paypal.com session cookies straight from their Chrome over
 // the DevTools protocol (remote debugging on, see chrome://inspect) and hands them to the
 // attestor client as secret headers: they are never printed or written anywhere, and the
@@ -15,10 +20,13 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const env = Object.fromEntries(
-  fs.readFileSync(new URL("../../.secrets.env", import.meta.url), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)),
+// team secrets are optional: a buyer needs none (see `prove`)
+const readEnv = (u: URL) => (fs.existsSync(u) ? fs.readFileSync(u, "utf8") : "");
+const env: Record<string, string> = Object.fromEntries(
+  readEnv(new URL("../../.secrets.env", import.meta.url)).trim().split("\n").filter(Boolean).map((l) => l.split(/=(.*)/s).slice(0, 2)),
 );
 Object.assign(process.env, env);
+const SITE = process.env.TITIAN_URL ?? "https://titian-six.vercel.app";
 
 /** The recipe. Its hash (url, method, matches, redactions) is what the contract pins. */
 export const PARAMS = {
@@ -62,8 +70,8 @@ if (cmd === "hash") {
 } else if (cmd === "prove") {
   if (!intentArg || !/^[A-Z0-9]{10,20}$/.test(txId ?? "")) throw new Error("usage: prove <intentId> <PayPal transaction id>");
   const cookie = await sandboxCookies();
-  const ownerKey = fs.readFileSync(new URL("../../../.env", import.meta.url), "utf8").match(/^RECLAIM_PRIVATE_KEY=(.+)$/m)?.[1].trim();
-  if (!ownerKey) throw new Error("no RECLAIM_PRIVATE_KEY in the project .env");
+  const { Wallet } = await import("ethers");
+  const ownerKey = readEnv(new URL("../../../.env", import.meta.url)).match(/^RECLAIM_PRIVATE_KEY=(.+)$/m)?.[1].trim() ?? Wallet.createRandom().privateKey;
   // the values the claim states: read from the same page the attestor will fetch
   const page = await fetch(PARAMS.url.replace("{{paymentId}}", txId), { headers: { ...PARAMS.headers, cookie } });
   const d = ((await page.json()) as { data: Record<string, any> }).data;
@@ -94,8 +102,17 @@ if (cmd === "hash") {
   const { keyClient } = await import("../src/lib/ramp.ts");
   const proof = toProofArg(c, [Buffer.from(res.signatures.claimSignature).toString("hex")]);
   fs.writeFileSync(new URL(`../../docs/paypal-proof-${intentArg}.json`, import.meta.url), JSON.stringify({ claim: c, signature: proof.signatures[0].toString("hex"), attestor: res.signatures.attestorAddress }, null, 1));
-  const tx = await (await (await keyClient(env.ANCHOR_SECRET)).fulfill({ intent_id: BigInt(intentArg), p: proof })).signAndSend();
-  console.log("fulfill", tx.getTransactionResponse?.status, tx.sendTransactionResponse?.hash);
+  if (process.argv.includes("--local")) {
+    const tx = await (await (await keyClient(env.ANCHOR_SECRET)).fulfill({ intent_id: BigInt(intentArg), p: proof })).signAndSend();
+    console.log("fulfill", tx.getTransactionResponse?.status, tx.sendTransactionResponse?.hash);
+  } else {
+    const r = await fetch(`${SITE}/api/reclaim/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ claimData: c, signatures: ["0x" + proof.signatures[0].toString("hex")] }),
+    });
+    console.log("relay", r.status, await r.text());
+  }
 } else {
   throw new Error("usage: hash | prove <intentId> <txId>");
 }
