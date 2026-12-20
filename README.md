@@ -426,6 +426,10 @@ and the contract was redeployed:
   - A seller could dodge a ruling by releasing by hand.
   - An appeal bond could be stranded if a late proof settled the order.
   - An appeal panel could be smaller than the panel it overturns.
+- **Known, not fixed: votes are public while a panel is still voting.** A later juror can see the earlier votes and
+  follow them, which weakens the coherence incentive. The fix is commit-reveal voting as in Kleros (each juror posts a
+  hash of the vote and a salt, then reveals once all have committed). It needs a new contract, not an upgrade, so it
+  is on the roadmap rather than in this deployment.
 - **Remittances no longer need a live oracle to settle.** A proven payment into a remittance settles even if Reflector
   stalls. Its cash-out offer floats, so it prices itself once the feed returns. Test:
   `a_proven_remittance_settles_even_when_the_oracle_goes_stale`.
@@ -456,6 +460,9 @@ Notes for the next team building on Soroban:
 
 ## Roadmap
 
+- **Commit-reveal panel votes** (see the security review).
+- **Mediation before a panel**, as in Bisq: the two sides are first offered a split they can both sign, and jurors are
+  drawn only if that fails.
 - **SEP-7 payment links** so a seller's wallet can sign `create_offer` from a QR code.
 - **Reputation as a soulbound token**, so a seller's record (`seller_stats`) can be shown outside Titian.
 - **Passkey wallets and SEP-45** web auth for buyers who have no wallet.
