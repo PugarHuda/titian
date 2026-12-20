@@ -111,13 +111,15 @@ async function list(id: string, p: Payload): Promise<number | null> {
   const r = openReceiver(p.receiver)!;
   const { hash, box } = sealPayee(r.account);
   const c = await keyClient(kp.secret());
+  const amount = BigInt(Math.round(Number(p.amount) * 1e7));
   const sent = await (
     await c.create_offer({
-      seller: kp.publicKey(), amount: BigInt(Math.round(Number(p.amount) * 1e7)), currency: r.currency, price_e7: 0n,
+      seller: kp.publicKey(), amount, currency: r.currency, price_e7: 0n,
       provider: payoutRail(r.currency),
       payee_hash: hash, payee_box: box,
-      // at the oracle rate, screened buyers only, like the remittance leg
-      terms: { min_order: 0n, max_order: 0n, gate: kp.publicKey(), premium_bps: 0 },
+      // at the oracle rate, screened buyers only, like the remittance leg; one buyer pays the
+      // whole amount, so the receiver gets a single transfer and the payout cannot stall half done
+      terms: { min_order: amount, max_order: amount, gate: kp.publicKey(), premium_bps: 0 },
     })
   ).signAndSend();
   const offerId = Number(sent.result);
@@ -207,6 +209,10 @@ export async function sep31Transaction(id: string, p: Payload, origin: string) {
       ? `No local buyer paid the receiver within 2 days: ${refunded.toFixed(2)} USDC went back to the sender with this transaction's memo.`
       : status === "completed"
       ? `Paid out: a local buyer paid the receiver and proved it on-chain (offer #${offerId}).`
+      : o.sold > 0n
+      ? `${(Number(o.sold) / 1e7).toFixed(2)} of ${p.amount} USDC paid out to the receiver so far (offer #${offerId}).`
+      : o.locked > 0n
+      ? `A local buyer reserved offer #${offerId} and is paying the receiver now.`
       : `Listed as cash-out offer #${offerId}; the first ${r?.currency} buyer pays the receiver directly.`,
   };
 }

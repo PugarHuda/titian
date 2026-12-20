@@ -62,7 +62,7 @@ const offerId = Number(s.more_info_url.split("/r/o")[1]);
 // --- a local BRL buyer pays the receiver ---
 const buyer = await account(null);
 const token = await signIn(buyer);
-const res = await (await fetch(`${base}/api/reserve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, offerId, amount: "4" }) })).json();
+const res = await (await fetch(`${base}/api/reserve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, offerId, amount: "5" }) })).json();
 if (res.error) throw new Error(res.error);
 console.log(`buyer reserved order ${res.intentId}: pay ${res.fiatDue} ${res.currency} to ${res.payee}`);
 const pr = await (await fetch(`${base}/api/prove-demo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ intentId: res.intentId }) })).json();
