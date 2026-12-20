@@ -1,9 +1,10 @@
 // Seller vaults (Fystack MPC), behind a SEP-10 session.
 //   GET                     -> { vault: { address, balance } | null }
+//   GET ?withdrawal=<id>    -> that withdrawal's Fystack status (only from the session's own vault)
 //   POST { action: "open" } -> creates the MPC wallet and its USDC trustline
 //   POST { action: "withdraw", amount } -> back to the session's own account, after approval
 import { verifySession } from "@/lib/anchor";
-import { fystackReady } from "@/lib/fystack";
+import { fystackReady, withdrawal } from "@/lib/fystack";
 import { fail, ipOf, json, limited } from "@/lib/http";
 import { openVault, vaultBalance, vaultOf, withdrawVault } from "@/lib/vault";
 
@@ -13,6 +14,13 @@ export async function GET(req: Request) {
   const s = verifySession(req);
   if (!s) return fail("sign in with SEP-10 first", 401);
   const v = await vaultOf(s.sub);
+  const id = new URL(req.url).searchParams.get("withdrawal");
+  if (id) {
+    if (!v || !/^[0-9a-f-]{36}$/.test(id)) return fail("no such withdrawal", 404);
+    // the path names the session's own vault wallet, so another seller's withdrawal is not found
+    const w = await withdrawal(v.wallet, id).catch(() => null);
+    return w ? json({ status: w.status, hash: w.transaction?.tx_hash ?? w.transaction?.hash ?? null }) : fail("no such withdrawal", 404);
+  }
   return json({ vault: v && { address: v.address, balance: await vaultBalance(v) } });
 }
 

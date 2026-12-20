@@ -10,6 +10,8 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "The USDC is back in your account.": "USDC sudah kembali ke akunmu.",
+    "List it for sale": "Jual sekarang",
     "Gaian KYC": "KYC Gaian",
     "the anchor is Gaian's customer, per market": "anchor adalah nasabah Gaian, per pasar",
     "The DEX has no XLM to USDC path right now": "DEX belum punya jalur XLM ke USDC saat ini",
@@ -127,6 +129,8 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "The USDC is back in your account.": "O USDC voltou para a sua conta.",
+    "List it for sale": "Colocar à venda",
     "Gaian KYC": "KYC na Gaian",
     "the anchor is Gaian's customer, per market": "o anchor é o cliente da Gaian, por mercado",
     "The DEX has no XLM to USDC path right now": "A DEX não tem caminho de XLM para USDC agora",

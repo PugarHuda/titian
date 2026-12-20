@@ -17,6 +17,7 @@ export function Vault() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  const [landed, setLanded] = useState<string | null>(null);
 
   const api = async <T,>(jwt: string, body?: unknown): Promise<T> => {
     const j = await fetch("/api/vault", { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
@@ -46,8 +47,19 @@ export function Vault() {
     setV((await api<{ vault: V }>(s!.jwt)).vault);
   });
   const out = go(t("Requesting…"), async () => {
-    const w = await api<{ withdrawal: { status: string } }>(s!.jwt, { action: "withdraw", amount: amt });
-    setMsg(t("Withdrawal of {n} USDC to your own account: {s}", { n: amt, s: w.withdrawal.status.replaceAll("_", " ").toLowerCase() }));
+    const w = await api<{ withdrawal: { id: string; status: string } }>(s!.jwt, { action: "withdraw", amount: amt });
+    const say = (st: string) => setMsg(t("Withdrawal of {n} USDC to your own account: {s}", { n: amt, s: st.replaceAll("_", " ").toLowerCase() }));
+    say(w.withdrawal.status);
+    // the approval group decides in Fystack's dashboard; follow it here, and once the USDC lands the
+    // seller can list it straight away in the form above
+    for (let n = 0; n < 120; n++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const st = await fetch(`/api/vault?withdrawal=${w.withdrawal.id}`, { headers: { authorization: `Bearer ${s!.jwt}` } }).then((r) => r.json()).catch(() => null);
+      if (!st?.status) continue;
+      say(st.status);
+      if (st.status === "SUCCESS") { setLanded(st.hash ?? ""); setV((await api<{ vault: V }>(s!.jwt)).vault); return; }
+      if (/FAIL|REJECT|CANCEL/.test(st.status)) return;
+    }
   });
 
   return (
@@ -72,6 +84,12 @@ export function Vault() {
         </>
       )}
       {msg && <p className="okmsg" role="status">{msg}</p>}
+      {landed !== null && (
+        <p className="note">
+          {t("The USDC is back in your account.")}{landed && <> <a href={`${EXPERT}/tx/${landed}`} target="_blank" rel="noreferrer">tx</a></>}{" "}
+          <button type="button" className="btn light" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>{t("List it for sale")}</button>
+        </p>
+      )}
       {err && <p className="err" role="alert">{err}</p>}
     </section>
   );

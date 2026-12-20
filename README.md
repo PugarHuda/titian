@@ -698,8 +698,29 @@ Notes for the next team building on Soroban:
 
 ## Roadmap
 
-- **Move the app to v1.4** (running on testnet as a second contract, see the security review), with the web app
-  committing and revealing for jurors and showing the deposit on offers that ask for one.
+### Left out on purpose, and why
+
+- **Moving the app to v1.4 before judging.** v1.4 runs on testnet as a second contract (see the security review), but
+  every proof, offer, juror and escrow on the live site lives in v1.3.1's storage, and the WASM judges can verify
+  against tag `v1.3.1` is that one. Switching the day of the deadline would empty the order book judges see and
+  break the build-provenance link. It moves after judging, with the web app committing and revealing for jurors and
+  showing the deposit on offers that ask for one.
+- **Trustless Work multi-release (milestones).** The contract records one set of terms per escrow and `prove_escrow`
+  marks it paid once, so a milestone escrow would need terms per milestone in the contract: a v1.5 change, with the
+  same timing problem. A buyer who wants tranches today opens one single-release escrow per tranche: each is paid,
+  proven and released on its own.
+- **Passkey smart wallets (passkey-kit, secp256r1 on Soroban).** `/cashout` already signs with a passkey (the PRF
+  extension derives an ed25519 key, tested with a virtual authenticator in Chrome). A contract wallet changes how
+  every order, SEP-10 challenge and claim is signed (SEP-45 instead of SEP-10), which is a project of its own.
+- **Muxed (M…) addresses instead of memos for cash-outs.** A memo works with every wallet and with Fystack's deposit
+  matching today; a muxed destination is cleaner, but not every wallet sends to M-addresses and Fystack's crediting of
+  them is not documented, so the memo stays.
+- **Fystack features that live only in its dashboard.** Alerts (Telegram), extra cosigners and automations have no
+  API; gas sponsorship covers EVM, Solana and TRON, not Stellar; a sweep can only be set when a wallet is created.
+  The workspace owner turns these on in the dashboard; nothing in Titian has to change.
+
+### Next
+
 - **Reputation on-chain for other contracts.** `/api/attest` already gives a signed copy for apps; a contract that
   wants it can read `reputation` and `buyer_stats` directly today. A soulbound token is only worth it once a second
   protocol asks for one.
