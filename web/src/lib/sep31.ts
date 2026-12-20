@@ -150,7 +150,13 @@ async function createPayout(id: string, p: Payload): Promise<number> {
     })
   ).signAndSend();
   const offerId = Number(sent.result);
-  await setEntry(h, await h.loadAccount(kp.publicKey()), dataKey(id), String(offerId));
+  // The offer exists now; recording it is bookkeeping. The anchor key is shared (cash-outs, refills),
+  // so the sequence can move under us: reload and retry, and if it still fails, recover() finds
+  // the offer by its sealed box on the next poll. Either way this poll answers with the offer.
+  for (let i = 0; i < 3; i++) {
+    try { await setEntry(h, await h.loadAccount(kp.publicKey()), dataKey(id), String(offerId)); break; }
+    catch { await new Promise((r) => setTimeout(r, 1500)); }
+  }
   return offerId;
 }
 
