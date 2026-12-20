@@ -3,7 +3,7 @@
 // sha256(id). Anyone can audit every deposit this anchor ever handled on-chain.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Keypair, WebAuth } from "@stellar/stellar-sdk";
-import { HORIZON_URL, PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
+import { HORIZON_URL, PASSPHRASE, USDC_ISSUER, fmtFiat, fmtUsdc } from "./config.ts";
 import { readClient } from "./ramp.ts";
 import { openBox } from "./seal.ts";
 import { secretFor } from "./secrets.ts";
@@ -52,6 +52,12 @@ export function challenge(account: string, homeDomain: string): string {
 /** Verifies a signed challenge; returns the authenticated account. An account that exists
  *  must be signed for with its signers up to the medium threshold (SEP-10); one that does not
  *  exist yet, with its master key. */
+/** A wallet's SEP-10 session from an Authorization header. Interactive-page tokens (they carry a
+ * `txid` and travel in URLs, so they can leak through history or a referrer) are refused here. */
+export function verifySession(req: Request) {
+  const t = verifyJwt<{ txid?: string }>(req.headers.get("authorization"));
+  return t && !t.txid ? t : null;
+}
 export async function verifyChallenge(xdr: string, homeDomain: string): Promise<string> {
   const server = anchorKeypair().publicKey();
   const { clientAccountID } = WebAuth.readChallengeTx(xdr, server, PASSPHRASE, homeDomain, homeDomain);
@@ -127,12 +133,22 @@ async function sep24Withdrawal(id: string, origin: string, account: string) {
     const o = (await c.offer({ offer_id: BigInt(i) })).result as { seller: string; currency: string; payee_box: Buffer; available: bigint; locked: bigint; sold: bigint; closed: boolean; price_e7: bigint };
     if (o.seller !== account || openBox(o.payee_box)?.ref !== id) continue;
     const total = o.available + o.locked + o.sold;
+    // fiat the buyers paid: fiat_due of each settled order on this offer, from the week of events the RPC keeps
+    let paid = 0n;
+    if (o.sold > 0n) {
+      const { contractEvents } = await import("./events");
+      const ev = await contractEvents();
+      const done = new Set(ev.filter((e) => e.kind === "intent_fulfilled").map((e) => e.id));
+      for (const e of ev) if (e.kind === "intent_signaled" && Number(e.v.offer_id) === i && done.has(e.id)) paid += BigInt(e.v.fiat_due as bigint);
+    }
     const done = o.available === 0n && o.locked === 0n;
     const status = done ? (o.sold > 0n ? "completed" : "expired") : "pending_external";
     return {
       ...base,
       status,
       amount_in: fmtUsdc(total),
+      amount_in_asset: `stellar:USDC:${USDC_ISSUER}`,
+      ...(paid > 0n ? { amount_out: fmtFiat(paid), amount_out_asset: `iso4217:${o.currency}` } : {}),
       amount_fee: "0",
       message: done
         ? o.sold > 0n ? `Cash-out offer #${i}: ${fmtUsdc(o.sold)} USDC paid out to your account` : `Cash-out offer #${i} closed, USDC back in your wallet`

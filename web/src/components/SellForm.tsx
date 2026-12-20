@@ -21,11 +21,11 @@ const sign = async (xdr: string, address: string) =>
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: string; account: string; amount?: string } } = {}) {
+export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: string; account: string; amount?: string; currency?: string } } = {}) {
   const [addr, setAddr] = useState("");
   const [usdc, setUsdc] = useState<number | null>(null);
   const [mode, setMode] = useState<"sell" | "cashout">(w24 ? "cashout" : "sell");
-  const [currency, setCurrency] = useState("EUR");
+  const [currency, setCurrency] = useState(w24?.currency && /^[A-Z]{3}$/.test(w24.currency) ? w24.currency : "EUR");
   const [fair, setFair] = useState<number | null>(null);
   const [price, setPrice] = useState("");
   const [amount, setAmount] = useState(w24?.amount ?? "100");

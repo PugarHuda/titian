@@ -1,11 +1,11 @@
 // SEP-31: a sending anchor (signed in with SEP-10) asks Titian to pay a receiver. The reply
 // says where to send the USDC and with which memo.
-import { anchorKeypair, verifyJwt } from "@/lib/anchor";
+import { anchorKeypair, verifySession } from "@/lib/anchor";
 import { fail, json, toStroops } from "@/lib/http";
 import { memoOf, newTransactionId, openReceiver } from "@/lib/sep31";
 
 export async function POST(req: Request) {
-  const t = verifyJwt(req.headers.get("authorization"));
+  const t = verifySession(req);
   if (!t) return fail("SEP-10 token required", 403);
   const b = await req.json().catch(() => ({}));
   if (b.asset_code && b.asset_code !== "USDC") return fail("only USDC is received");

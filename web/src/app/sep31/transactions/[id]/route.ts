@@ -1,9 +1,9 @@
-import { verifyJwt } from "@/lib/anchor";
+import { verifySession } from "@/lib/anchor";
 import { fail, json, originOf } from "@/lib/http";
 import { readTransactionId, sep31Transaction } from "@/lib/sep31";
 
 export async function GET(req: Request, ctx: RouteContext<"/sep31/transactions/[id]">) {
-  const t = verifyJwt(req.headers.get("authorization"));
+  const t = verifySession(req);
   if (!t) return fail("SEP-10 token required", 403);
   const { id } = await ctx.params;
   const p = readTransactionId(id);

@@ -1,13 +1,13 @@
 // Firm quotes without a database: the quote id is a signed token carrying the quote itself.
 // A SEP-24 deposit started with `quote_id` reserves the quoted offer at the quoted size.
-import { signJwt, verifyJwt } from "@/lib/anchor";
+import { signJwt, verifySession } from "@/lib/anchor";
 import { body, fail, json, originOf } from "@/lib/http";
 import { pricePair } from "@/lib/quotes";
 
 const TTL = 600;
 
 export async function POST(req: Request) {
-  const auth = verifyJwt(req.headers.get("authorization"));
+  const auth = verifySession(req);
   if (!auth) return fail("authentication_required", 403);
   const b = await body(req);
   const sell = Number(b.sell_amount) || undefined;

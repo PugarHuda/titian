@@ -2,11 +2,11 @@
 // proven purchases, max 1,000), so below those limits no customer fields are required.
 // SEP-31 receivers are the exception: their payout account is what the customer record is
 // for. It is not stored: the returned id is the account itself, sealed for this anchor.
-import { verifyJwt } from "@/lib/anchor";
+import { verifySession } from "@/lib/anchor";
 import { body, fail, json, kv } from "@/lib/http";
 import { CORRIDORS, openReceiver, receiverId, receiverType } from "@/lib/sep31";
 
-const auth = (req: Request) => verifyJwt(req.headers.get("authorization"));
+const auth = (req: Request) => verifySession(req);
 const corridorOf = (type: string | null) => Object.keys(CORRIDORS).find((c) => receiverType(c) === type);
 
 export async function GET(req: Request) {

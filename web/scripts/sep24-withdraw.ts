@@ -20,6 +20,17 @@ console.log("interactive:", inter.type, inter.id);
 const status = async () => (await (await fetch(`${base}/sep24/transaction?id=${inter.id}`, { headers: { authorization: `Bearer ${jwt}` } })).json()).transaction;
 console.log("status:", (await status()).status);
 
+// the interactive token lives in a URL: it must not work as a wallet session
+const token0 = new URL(inter.url).searchParams.get("token");
+const leaked = await fetch(`${base}/sep24/transaction?id=${inter.id}`, { headers: { authorization: `Bearer ${token0}` } });
+console.log("interactive token as a session:", leaked.status, "(403 expected)");
+// a SEP-38 sell quote presets the cash-out
+const q = await (await fetch(`${base}/sep38/quote`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${jwt}` },
+  body: JSON.stringify({ sell_asset: "stellar:USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", buy_asset: "iso4217:BRL", sell_amount: "3", context: "sep24" }) })).json();
+const fq = new FormData(); fq.set("asset_code", "USDC"); fq.set("quote_id", q.id);
+const iq = await (await fetch(`${base}/sep24/transactions/withdraw/interactive`, { method: "POST", headers: { authorization: `Bearer ${jwt}` }, body: fq })).json();
+console.log("quoted withdrawal url presets:", new URL(iq.url).search.replace(/token=[^&]+&?/, ""));
+
 // what the interactive page does: seal the payee with the withdrawal id, then the wallet signs create_offer
 const token = new URL(inter.url).searchParams.get("token");
 const payee = `pix:withdraw-${Date.now()}@titian.demo`;
@@ -45,4 +56,4 @@ console.log("proof settled:", pr.ok, pr.hash ?? pr.error);
 const t2 = await status();
 console.log("status:", JSON.stringify(t2));
 const list = (await (await fetch(`${base}/sep24/transactions?asset_code=USDC&kind=withdrawal`, { headers: { authorization: `Bearer ${jwt}` } })).json()).transactions;
-console.log("withdrawal history:", list.length, list[0]?.id === inter.id);
+console.log("withdrawal history:", list.length, list.some((t: { id: string }) => t.id === inter.id));

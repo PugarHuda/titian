@@ -1,10 +1,10 @@
 // Transaction history: ids come from the Redis list the deposit route keeps per account,
 // each status straight from the contract. Without Redis the list is empty.
-import { isWithdrawal, sep24Transaction, txIdValid, verifyJwt } from "@/lib/anchor";
+import { isWithdrawal, sep24Transaction, txIdValid, verifySession } from "@/lib/anchor";
 import { fail, json, kv, originOf } from "@/lib/http";
 
 export async function GET(req: Request) {
-  const auth = verifyJwt(req.headers.get("authorization"));
+  const auth = verifySession(req);
   if (!auth) return fail("authentication_required", 403);
   const q = new URL(req.url).searchParams;
   if (q.get("asset_code") !== "USDC") return fail("asset_code must be USDC");

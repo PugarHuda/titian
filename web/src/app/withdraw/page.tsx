@@ -33,7 +33,7 @@ export default async function Withdraw({ searchParams }: { searchParams: Promise
           takes the USDC; until then you can take it back. Your wallet shows the progress.
         </p>
       </div>
-      <SellForm withdraw={{ token, txid: claims.txid, account: claims.sub, amount: typeof sp.amount === "string" ? sp.amount : undefined }} />
+      <SellForm withdraw={{ token, txid: claims.txid, account: claims.sub, amount: typeof sp.amount === "string" ? sp.amount : undefined, currency: typeof sp.currency === "string" ? sp.currency : undefined }} />
     </div>
   );
 }

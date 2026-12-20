@@ -1,8 +1,8 @@
-import { newTxId, signJwt, verifyJwt } from "@/lib/anchor";
+import { newTxId, signJwt, verifyJwt, verifySession } from "@/lib/anchor";
 import { body, fail, json, kv, originOf } from "@/lib/http";
 
 export async function POST(req: Request) {
-  const auth = verifyJwt(req.headers.get("authorization"));
+  const auth = verifySession(req);
   if (!auth) return fail("authentication_required", 403);
   const b = await body(req);
   if (b.asset_code !== "USDC") return fail("only USDC deposits are supported");
