@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { EXPERT } from "@/lib/config";
-import { walletClient } from "@/lib/ramp";
+import { CONTRACT_ID, EXPERT } from "@/lib/config";
+import { voteCommitment, walletClient } from "@/lib/ramp";
 import { connectWallet, signWith } from "@/lib/wallet";
 
 type Order = { intentId: number; recipient: string; caller: string; seller: string; amount: string; fiatDue: string; currency: string; rail: string; created: number; expires: number };
@@ -51,14 +51,39 @@ export function Disputes() {
     setBusy("");
   }
 
+  // Commit-reveal: the vote is sealed first (only its hash goes on-chain) and shown once every
+  // panel member has sealed one, or 12 hours after the first seal. The vote and salt stay in
+  // this browser until the reveal: lose them and the juror cannot reveal.
+  const sealKey = (o: Order) => `titian:seal:${CONTRACT_ID}:${o.intentId}:${addr}`;
+  const sealed = (o: Order): { toBuyer: boolean; salt: string } | null => {
+    try { return JSON.parse(localStorage.getItem(sealKey(o)) ?? "null"); } catch { return null; }
+  };
   async function vote(o: Order, toBuyer: boolean) {
     setBusy(`${o.intentId}${toBuyer}`); setMsg(null);
     try {
+      const salt = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
       const c = await walletClient(addr, (xdr) => signWith(addr, xdr));
-      const sent = await (await c.vote({ arbiter: addr, intent_id: BigInt(o.intentId), to_buyer: toBuyer })).signAndSend();
-      setMsg({ ok: true, text: `Your vote on order #${o.intentId} is recorded: ${toBuyer ? "pay the buyer" : "return to the seller"}.`, hash: sent.sendTransactionResponse?.hash });
+      const sent = await (await c.commit_vote({ arbiter: addr, intent_id: BigInt(o.intentId), commitment: voteCommitment(addr, BigInt(o.intentId), toBuyer, salt) })).signAndSend();
+      localStorage.setItem(sealKey(o), JSON.stringify({ toBuyer, salt: salt.toString("hex") }));
+      setMsg({ ok: true, text: `Your vote on order #${o.intentId} is sealed (${toBuyer ? "pay the buyer" : "return to the seller"}). Come back to reveal it once the whole panel has sealed, or 12 hours after the first seal; keep this browser, it holds your salt.`, hash: sent.sendTransactionResponse?.hash });
       load();
     } catch (e) { setMsg({ ok: false, text: String((e as Error).message).slice(0, 240) }); }
+    setBusy("");
+  }
+  async function reveal(o: Order) {
+    const s = sealed(o);
+    if (!s) return;
+    setBusy(`reveal${o.intentId}`); setMsg(null);
+    try {
+      const c = await walletClient(addr, (xdr) => signWith(addr, xdr));
+      const sent = await (await c.reveal_vote({ arbiter: addr, intent_id: BigInt(o.intentId), to_buyer: s.toBuyer, salt: Buffer.from(s.salt, "hex") })).signAndSend();
+      localStorage.removeItem(sealKey(o));
+      setMsg({ ok: true, text: `Revealed: ${s.toBuyer ? "pay the buyer" : "return to the seller"} on order #${o.intentId}.`, hash: sent.sendTransactionResponse?.hash });
+      load();
+    } catch (e) {
+      const m = String((e as Error).message);
+      setMsg({ ok: false, text: /#43\b|RevealNotOpen/.test(m) ? "Reveals open once every panel member has sealed a vote, or 12 hours after the first seal." : m.slice(0, 240) });
+    }
     setBusy("");
   }
 
@@ -98,7 +123,7 @@ export function Disputes() {
               {d && (
                 <>
                   <span style={{ fontSize: "0.82rem" }}>
-                    Votes: {d.votes.buyer.length} pay the buyer, {d.votes.seller.length} return to the seller ({Math.min(panel.k, d.panel.length)} of {d.panel.length} decide)
+                    Revealed votes: {d.votes.buyer.length} pay the buyer, {d.votes.seller.length} return to the seller; sealed votes stay hidden until the reveal ({Math.min(panel.k, d.panel.length)} of {d.panel.length} decide)
                   </span>
                   <span style={{ fontSize: "0.8rem", color: "#9ba19f" }}>
                     Drawn for this order: {d.panel.map((a) => <code key={a} style={{ marginRight: 6 }}>{short(a)}</code>)}
@@ -129,10 +154,15 @@ export function Disputes() {
                   )}
                 </>
               )}
-              {member && !voted && !(d?.ruling && !d.ruling.appellant) && (
+              {member && !voted && !sealed(o) && !(d?.ruling && !d.ruling.appellant) && (
                 <div className="actions">
-                  <button className="btn light" disabled={!!busy} onClick={() => vote(o, true)}>Vote: pay the buyer</button>
-                  <button className="btn ghost" disabled={!!busy} onClick={() => vote(o, false)}>Vote: return to the seller</button>
+                  <button className="btn light" disabled={!!busy} onClick={() => vote(o, true)}>Seal a vote: pay the buyer</button>
+                  <button className="btn ghost" disabled={!!busy} onClick={() => vote(o, false)}>Seal a vote: return to the seller</button>
+                </div>
+              )}
+              {member && !voted && sealed(o) && (
+                <div className="actions">
+                  <button className="btn light" disabled={!!busy} onClick={() => reveal(o)}>Reveal my sealed vote</button>
                 </div>
               )}
               {member && voted && <span style={{ fontSize: "0.8rem" }}>You voted on this order.</span>}

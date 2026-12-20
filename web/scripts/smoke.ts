@@ -10,7 +10,7 @@ for (const l of fs.readFileSync(new URL("../../.secrets.env", import.meta.url), 
   process.env[k] = v;
 }
 const { HORIZON_URL, PASSPHRASE, fmtFiat } = await import("../src/lib/config.ts");
-const { keyClient, listOffers } = await import("../src/lib/ramp.ts");
+const { keyClient, listOffers, voteCommitment } = await import("../src/lib/ramp.ts");
 const { signDemoClaim } = await import("../src/lib/demoAttest.ts");
 const { openPayee, sealPayee } = await import("../src/lib/seal.ts");
 const { sponsorTrustline } = await import("../src/lib/sponsor.ts");
@@ -60,10 +60,16 @@ const before = Number((await anchor.offer({ offer_id: BigInt(offer.id) })).resul
 const panel: string[] = (await anchor.panel({ intent_id: i3 })).result;
 const held = Object.keys(process.env).filter((k) => k.endsWith("_SECRET")).map((k) => ({ k, kp: Keypair.fromSecret(process.env[k]!) }));
 console.log("panel drawn:", panel.map((m) => held.find((h) => h.kp.publicKey() === m)?.k ?? m).join(", "));
-for (const { k, kp } of held.filter((h) => panel.includes(h.kp.publicKey())).slice(0, 2)) {
-  const arb = await keyClient(kp.secret());
-  const r = await (await arb.vote({ arbiter: kp.publicKey(), intent_id: i3, to_buyer: true })).signAndSend();
-  console.log(`vote by ${k}:`, r.sendTransactionResponse?.hash);
+// commit-reveal: every member we hold seals a vote; reveals open once the whole panel has sealed
+const mine = held.filter((h) => panel.includes(h.kp.publicKey()));
+const salt = Buffer.alloc(32, 9);
+for (const { k, kp } of mine) {
+  const r = await (await (await keyClient(kp.secret())).commit_vote({ arbiter: kp.publicKey(), intent_id: i3, commitment: voteCommitment(kp.publicKey(), i3, true, salt) })).signAndSend();
+  console.log(`sealed by ${k}:`, r.sendTransactionResponse?.hash);
+}
+for (const { k, kp } of mine.slice(0, 2)) {
+  const r = await (await (await keyClient(kp.secret())).reveal_vote({ arbiter: kp.publicKey(), intent_id: i3, to_buyer: true, salt })).signAndSend();
+  console.log(`revealed by ${k}:`, r.sendTransactionResponse?.hash);
 }
 const after = Number((await anchor.offer({ offer_id: BigInt(offer.id) })).result.bond) / 1e7;
 console.log(`seller bond ${before} -> ${after} USDC; buyer USDC after panel: ${await usdcOf(buyer.publicKey())}`);

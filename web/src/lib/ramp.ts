@@ -1,4 +1,4 @@
-import { Horizon, Keypair, Transaction, TransactionBuilder, contract, rpc, xdr } from "@stellar/stellar-sdk";
+import { Address, Horizon, Keypair, Transaction, TransactionBuilder, contract, hash, rpc, xdr } from "@stellar/stellar-sdk";
 import { CONTRACT_ID, HORIZON_URL, PASSPHRASE, RPC_URL } from "./config.ts";
 
 // The contract spec is read from the chain, so these clients always match the deployed wasm.
@@ -96,6 +96,14 @@ rpc.Server.prototype.simulateTransaction = async function (this: rpc.Server, ...
 /** Read-only client (simulation only). */
 export const readClient = () =>
   contract.Client.from({ contractId: CONTRACT_ID, rpcUrl: RPC_URL, networkPassphrase: PASSPHRASE }) as Promise<Ramp>;
+
+/** A sealed juror vote, computed here as the contract does (sha256 of the arbiter's ScVal XDR,
+ *  the order id big-endian, the vote byte and the salt), so the salt never leaves the browser. */
+export const voteCommitment = (arbiter: string, intentId: bigint, toBuyer: boolean, salt: Buffer) => {
+  const id = Buffer.alloc(8);
+  id.writeBigUInt64BE(intentId);
+  return Buffer.from(hash(Buffer.concat([Address.fromString(arbiter).toScVal().toXDR(), id, Buffer.from([toBuyer ? 1 : 0]), salt])));
+};
 
 /** Client that signs with a server-held key. */
 export const keyClient = (secret: string) => {

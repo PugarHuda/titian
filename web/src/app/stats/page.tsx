@@ -5,16 +5,16 @@ import { gaianRates } from "@/lib/gaian";
 import { stats } from "@/lib/stats";
 import { treasuryReady, treasuryStatus } from "@/lib/treasury";
 
-// The v1.4 source (commit-reveal votes, buyer deposits, mediation, hooks) runs as a second
-// instance; the app itself stays on v1.3.1 so open orders and the recorded demo stay valid.
-const V14 = "CCKT5L4QIH6ES4JGHNG5MYEG4RMX5DNKCLLDGH3Y2L7WNS6ZPIM73N2V";
+// The app moved to v1.4 on 2026-12-20; the v1.3.1 contract keeps its history (every order,
+// proof and ruling until then), shown here beside the live one.
+const V13 = "CDETTMV5TZLO7GS76WJ2KLQ2TEMSU77B6SVXJEO4MGWICGW5ZNLBD2SY";
 // corridors the Reflector forex oracle prices on testnet; Gaian's rates fill in the rest
 const REFLECTOR = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
 
-async function v14() {
+async function v13() {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const c = (await contract.Client.from({ contractId: V14, rpcUrl: RPC_URL, networkPassphrase: PASSPHRASE })) as any;
+    const c = (await contract.Client.from({ contractId: V13, rpcUrl: RPC_URL, networkPassphrase: PASSPHRASE })) as any;
     const t = (await c.totals()).result as { orders: number; settled: number; disputes: number };
     return { offers: Number((await c.offer_count()).result), orders: Number(t.orders), settled: Number(t.settled), disputes: Number(t.disputes) };
   } catch {
@@ -30,7 +30,7 @@ export default async function Stats() {
     stats(),
     gaianRates().catch(() => ({} as Awaited<ReturnType<typeof gaianRates>>)),
     treasuryReady() ? treasuryStatus().catch(() => null) : null,
-    v14(),
+    v13(),
   ]);
   const res = tr ? JSON.parse(tr.reserves.payload) : null;
   const w = s.week;
@@ -131,11 +131,12 @@ export default async function Stats() {
 
       {v && (
         <section className="panel mt">
-          <h2>Contract v1.4, second instance</h2>
+          <h2>Before the v1.4 switch</h2>
           <p className="sub">
-            Commit-reveal panel votes, refundable buyer deposits, mediated splits and post-settlement hooks, on{" "}
-            <a href={`https://stellar.expert/explorer/testnet/contract/${V14}`}>{V14.slice(0, 6)}…{V14.slice(-4)}</a>: {v.offers} offers, {v.orders} orders,
-            {" "}{v.settled} settled, {v.disputes} disputes. Every step of its scripted run is linked in docs/v14-testnet.md.
+            Until 2026-12-20 the app ran on contract v1.3.1,{" "}
+            <a href={`https://stellar.expert/explorer/testnet/contract/${V13}`}>{V13.slice(0, 6)}…{V13.slice(-4)}</a>: {v.offers} offers, {v.orders} orders,
+            {" "}{v.settled} settled, {v.disputes} disputes. Its history stays on-chain; the live contract above is v1.4 (sealed juror
+            votes, refundable buyer deposits, mediated splits, post-settlement hooks).
           </p>
         </section>
       )}

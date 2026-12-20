@@ -3,6 +3,7 @@
 // order they really sold. The report is public, names the seller, and keeps the buyer from
 // reserving through this anchor for 30 days. It moves no money: the contract already paid out.
 import { contractEvents } from "./events.ts";
+import { CONTRACT_ID } from "./config.ts";
 import { kv } from "./http.ts";
 import { readClient } from "./ramp.ts";
 
@@ -26,7 +27,7 @@ export async function report(seller: string, intentId: number, note: string) {
   const o = await medOrder(intentId);
   if (o.seller !== seller) throw new Error("only the seller of that order can report it");
   // one report per order, kept 30 days
-  const first = await kv([["SET", `titian:med:order:${intentId}`, "1", "NX", "EX", String(DAYS_30)]]);
+  const first = await kv([["SET", `titian:med:order:${CONTRACT_ID}:${intentId}`, "1", "NX", "EX", String(DAYS_30)]]);
   if (!first || first[0] !== "OK") throw new Error("that order is already reported");
   const r: Report = { intentId, seller, buyer: o.buyer, at: Math.floor(Date.now() / 1000), note: note.slice(0, 280) };
   await kv([["RPUSH", k(o.buyer), JSON.stringify(r)], ["EXPIRE", k(o.buyer), String(DAYS_30)]]);
