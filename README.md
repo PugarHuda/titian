@@ -451,8 +451,12 @@ One run, 2026-12-20: 4.8388440 USDC into the treasury
 ([`9e01e141…`](https://stellar.expert/explorer/testnet/tx/9e01e14157b21e542319b27ac692f7d721e060109f21035a64c5d95f131f50cc)),
 the anchor paid the 25 BRL PIX code with 4.7909346 USDC
 ([`b5dd2c91…`](https://stellar.expert/explorer/testnet/tx/b5dd2c91cdd136ba4d04d17930b1fd7ee4cb3290ff78b5b7f3c8101bccfc75af)),
-Gaian `completed`, and the refill request went to the approval group (the policy itself was still awaiting its
-first approval). **Simulated:** Gaian's sandbox fakes the PIX payout and KYC; Fystack's sandbox is a test
+Gaian `completed`; that refill waited for the approval group, because the policy itself was not yet approved.
+After its approval, the next run was the full loop with no human step: deposit
+[`0cdf36cd…`](https://stellar.expert/explorer/testnet/tx/0cdf36cd0236c9bec9c1d7bde7283c46c50b0e0254d73ee74885ca0c142d3dd4),
+Gaian payout [`a4cb45c4…`](https://stellar.expert/explorer/testnet/tx/a4cb45c42f4d4fc2c3b73927bc71a017560a1359137342dc3cc9e00d19f8c500),
+and Fystack auto-approved the 4.79 USDC refill by policy and its MPC signers sent it, 15 s later
+([`1bacf2c4…`](https://stellar.expert/explorer/testnet/tx/1bacf2c48d3cefe664d25360003e95dff259853d29e7238e7c2a38448284b95b)). **Simulated:** Gaian's sandbox fakes the PIX payout and KYC; Fystack's sandbox is a test
 environment. Gaian's direct bank transfer payouts are production-only, so QR codes are the payout here.
 
 ## What is real and what is simulated
