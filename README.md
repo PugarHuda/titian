@@ -27,22 +27,16 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 - **Real rail:** a PayPal (sandbox) payment, proven by Reclaim's public attestor, settled on the live contract.
 
 ```mermaid
-flowchart LR
-  subgraph Buyer
-    B1[bank / PayPal app]
-  end
-  subgraph Seller
-    S1[USDC]
-  end
-  S1 -- create_offer --> E[(Soroban escrow)]
-  W[any SEP-24 wallet] -- deposit / withdraw --> A[Titian anchor<br/>stateless SEP-1/10/12/24/31/38]
-  A -- signal_intent --> E
-  B1 -- bank transfer --> Seller
-  B1 -. TLS session .-> R[Reclaim attestor]
-  R -- signed claim --> E
-  E -- fulfill: hash, signature, amount, payee, order id --> U[USDC to buyer]
-  E -- no proof: dispute --> J[staked jury, appeals]
-  E -- large order --> T[Trustless Work escrow<br/>Titian is its dispute resolver]
+flowchart TD
+  S[Seller locks USDC] -->|create_offer| E[(Soroban escrow)]
+  W[Any SEP-24 wallet] -->|deposit or withdraw| A[Titian anchor]
+  A -->|signal_intent| E
+  B[Buyer's bank or PayPal] -->|transfer| S
+  B -.->|TLS session| R[Reclaim attestor]
+  R -->|signed claim| E
+  E -->|proof checks out| U[USDC to buyer]
+  E -->|no proof| J[Staked jury and appeals]
+  E -->|large order| T[Trustless Work escrow]
 ```
 
 ![Buy page](docs/buy.png)
