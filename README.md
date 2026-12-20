@@ -10,7 +10,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 *Titian* is Indonesian for the narrow plank bridge you cross a river on.
 
-- Demo video (3:07): https://youtu.be/0Maf6E6wIkU
+- Demo video (4:53, every click real on testnet, chapters in the description): https://youtu.be/j-xZYz-5G2U (the earlier 3:07 cut: https://youtu.be/0Maf6E6wIkU)
 - Judge mode in 86 seconds, every step on testnet: https://youtu.be/nLsOD7AY-Z4 (or run it yourself at https://titian-six.vercel.app/judge)
 - Live app: https://titian-six.vercel.app (Stellar testnet)
 - Escrow contract (v1.4, live since 2026-12-20 19:35 UTC): [`CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4`](https://stellar.expert/explorer/testnet/contract/CAZOT6X7PXNCGSGPYICAKTTIPWVBGZ6HJYROKKFMZXY2JQFUJRGM6JF4).
