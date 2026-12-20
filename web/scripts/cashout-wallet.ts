@@ -4,6 +4,7 @@
 // refills the anchor under Fystack's policy. Public HTTP only.
 // usage: node scripts/cashout-wallet.ts <site>
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { sep7Pay } from "../src/lib/config.ts";
 
 const base = process.argv[2] ?? "http://localhost:3100";
 const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
@@ -32,14 +33,19 @@ const post = async (body: unknown) => {
 const QR = "00020126380014br.gov.bcb.pix0116test@example.com520400005303986540525.005802BR5913FULANO DE TAL6009SAO PAULO62070503***6304EC18";
 const q = await post({ action: "quote", country: process.env.COUNTRY ?? "BR" }); // COUNTRY=VN or ID for VietQR or QRIS
 console.log("quote:", q.usdc, "USDC for", q.fiat, q.fiatCurrency, "| beneficiary:", JSON.stringify(q.beneficiary).slice(0, 160));
-const pay = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
-  .addOperation(Operation.payment({ destination: q.to, asset: USDC, amount: q.usdc }))
-  .addMemo(Memo.text(q.memo))
+// SEP7=1: pay what the SEP-7 link says, as a phone wallet would, and settle by memo alone
+const link = new URL(sep7Pay(q).replace("web+stellar:", "https://sep7.invalid/")).searchParams;
+const pay = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: process.env.SEP7 ? link.get("network_passphrase")! : Networks.TESTNET })
+  .addOperation(process.env.SEP7
+    ? Operation.payment({ destination: link.get("destination")!, asset: new Asset(link.get("asset_code")!, link.get("asset_issuer")!), amount: link.get("amount")! })
+    : Operation.payment({ destination: q.to, asset: USDC, amount: q.usdc }))
+  .addMemo(Memo.text(process.env.SEP7 ? link.get("memo")! : q.memo))
   .setTimeout(60).build();
 pay.sign(kp);
 const sent = await horizon.submitTransaction(pay);
-console.log("into the treasury:", q.to, sent.hash);
-const s = await post({ action: "settle", memo: q.memo, hash: sent.hash });
+console.log("into the treasury:", q.to, sent.hash, process.env.SEP7 ? "(from the SEP-7 link)" : "");
+let s = await post({ action: "settle", memo: q.memo, ...(process.env.SEP7 ? {} : { hash: sent.hash }) });
+for (let n = 0; s.pending && n < 20; n++) { await new Promise((r) => setTimeout(r, 3000)); s = await post({ action: "settle", memo: q.memo }); }
 console.log("fystack deposit:", s.deposit.status, "| gaian:", s.gaian.statusLabel, s.payment, "| refill:", JSON.stringify(s.refill));
 if (s.gaian.statusLabel !== "completed") process.exit(1);
 

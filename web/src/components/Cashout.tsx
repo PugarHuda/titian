@@ -3,8 +3,9 @@
 // the connected one: quote -> send USDC with the memo to the anchor's Fystack MPC treasury ->
 // settle, where the anchor pays the QR through Gaian and the treasury refills it under policy.
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
-import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
+import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER, sep7Pay } from "@/lib/config";
 import { passkeyKeypair } from "@/lib/passkey";
 import { ReservesCheck } from "./ReservesCheck";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
@@ -32,6 +33,8 @@ export function Cashout() {
   const [done, setDone] = useState<Done | null>(null);
   const [tr, setTr] = useState<Treasury | null>(null);
   const [withXlm, setWithXlm] = useState(false);
+  const [phone, setPhone] = useState(false);
+  const [sep7, setSep7] = useState<{ uri: string; img: string } | null>(null);
   const [history, setHistory] = useState<Done[]>([]);
   useEffect(() => { fetch("/api/treasury").then((r) => r.json()).then((j) => !j.error && setTr(j)).catch(() => {}); }, [done]);
   // the refill is the treasury's own step: follow it until Fystack's MPC signers have sent it
@@ -70,7 +73,7 @@ export function Cashout() {
   }
 
   async function run(mode: "test" | "wallet" | "passkey") {
-    setErr(""); setMsg(""); setQuote(null); setDone(null); setDeposit("");
+    setErr(""); setMsg(""); setQuote(null); setDone(null); setDeposit(""); setSep7(null);
     try {
       const h = new Horizon.Server(HORIZON_URL);
       const usdc = new Asset("USDC", USDC_ISSUER);
@@ -104,6 +107,18 @@ export function Cashout() {
       setStep(t("Gaian is reading the QR code and pricing it…"));
       const q = await call<Quote>({ action: "quote", country, ...(qr.trim() ? { qr: qr.trim() } : {}), ...(amount ? { amount: Number(amount) } : {}) });
       setQuote(q);
+      if (phone) {
+        // SEP-7: any Stellar wallet on a phone scans this and pays; the anchor finds the memo on the ledger
+        const uri = sep7Pay(q);
+        setSep7({ uri, img: await QRCode.toDataURL(uri, { margin: 1, width: 240 }) });
+        setStep(t("Waiting for the payment from your phone wallet…"));
+        for (let n = 0; n < 60; n++) {
+          await new Promise((r) => setTimeout(r, 4000));
+          const r = await call<Done & { pending?: boolean }>({ action: "settle", memo: q.memo });
+          if (!r.pending) { setSep7(null); setDone(r); return; }
+        }
+        throw new Error(t("No payment arrived within 4 minutes: quote again"));
+      }
       setStep(t("Sending {n} USDC to the Fystack treasury…", { n: q.usdc }));
       // with XLM: a path payment, the DEX converts and the treasury still receives exactly q.usdc.
       // The DEX's best path right now sets the price; the user pays at most 2% more than it.
@@ -112,7 +127,13 @@ export function Cashout() {
         const best = (await h.strictReceivePaths([Asset.native()], usdc, q.usdc).call()).records
           .sort((x, y) => Number(x.source_amount) - Number(y.source_amount))[0];
         if (!best) throw new Error(t("The DEX has no XLM to USDC path right now"));
-        const max = (Number(best.source_amount) * 1.02).toFixed(7);
+        // the DEX alone cannot bound itself (a thin book could be pushed): Reflector's XLM price
+        // is the independent check. Pay at most 2% over the best path and 3% over the oracle.
+        const ox = await fetch("/api/fair?c=XLM").then((r) => r.json()).catch(() => null);
+        if (!ox?.usd) throw new Error(t("No fresh Reflector XLM price: try again in a minute"));
+        const atOracle = Number(q.usdc) / ox.usd;
+        if (Number(best.source_amount) > atOracle * 1.03) throw new Error(t("The DEX asks {x} XLM, over 3% above Reflector's price ({o} XLM): not paying", { x: best.source_amount, o: atOracle.toFixed(2) }));
+        const max = Math.min(Number(best.source_amount) * 1.02, atOracle * 1.03).toFixed(7);
         setStep(t("Paying about {x} XLM (at most {m}) for {n} USDC…", { x: best.source_amount, m: max, n: q.usdc }));
         op = Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: max, destination: q.to, destAsset: usdc, destAmount: q.usdc,
           path: best.path.map((a) => (a.asset_type === "native" ? Asset.native() : new Asset(a.asset_code!, a.asset_issuer!))) });
@@ -159,6 +180,17 @@ export function Cashout() {
           <input type="checkbox" checked={withXlm} onChange={(e) => setWithXlm(e.target.checked)} />
           {t("Pay with XLM: the DEX converts, the treasury receives USDC")}
         </label>
+        <label className="mt" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={phone} onChange={(e) => setPhone(e.target.checked)} />
+          {t("Pay from the same account in a phone wallet (SEP-7 QR)")}
+        </label>
+        {sep7 && (
+          <div className="mt" role="status">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a generated data: URL */}
+            <img src={sep7.img} width={240} height={240} alt={t("SEP-7 payment QR code")} />
+            <p className="note"><a href={sep7.uri} data-sep7={sep7.uri}>{t("Open in a Stellar wallet")}</a> · {t("pays the quote above; the anchor finds the memo on the ledger")}</p>
+          </div>
+        )}
         <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run("test")}>{step || t("Try it with a test wallet")}</button>
         <button type="button" className="btn wide mt" disabled={!!step} onClick={() => run("wallet")}>{t("Pay from my wallet")}</button>
         <button type="button" className="btn light wide mt" disabled={!!step} onClick={() => run("passkey")}>{t("Use a passkey instead of a wallet")}</button>

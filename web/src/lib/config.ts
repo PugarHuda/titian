@@ -7,6 +7,11 @@ export const CONTRACT_ID = process.env.NEXT_PUBLIC_CONTRACT_ID || "CDETTMV5TZLO7
 export const USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 export const USDC_SAC = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
 export const REFLECTOR_FX = "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W";
+/** A SEP-7 pay link for a cash-out quote: any Stellar wallet holding the signed-in account can pay it. */
+export const sep7Pay = (q: { to: string; usdc: string; memo: string }) =>
+  `web+stellar:pay?destination=${q.to}&amount=${q.usdc}&asset_code=USDC&asset_issuer=${USDC_ISSUER}&memo=${encodeURIComponent(q.memo)}&memo_type=MEMO_TEXT&network_passphrase=${encodeURIComponent(PASSPHRASE)}&msg=${encodeURIComponent(`Titian cash-out ${q.memo}`)}`;
+/** Reflector's CEX/DEX crypto feed (USD, 14 decimals): the XLM price that bounds XLM-paid cash-outs. */
+export const REFLECTOR_CEX = "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63";
 export const EXPERT = "https://stellar.expert/explorer/testnet";
 
 export const USDC_UNIT = 10_000_000n;

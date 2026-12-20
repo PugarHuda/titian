@@ -1,13 +1,14 @@
 // Cash out to any QR code through the anchor: Fystack holds the USDC, Gaian pays the QR.
 //   POST { action: "quote", qr?, amount?, country? }  (Authorization: Bearer <SEP-10 token>)
 //        -> { to, memo, usdc, beneficiary, fiat, fiatCurrency, rate }: send usdc to `to` with `memo`
-//   POST { action: "settle", memo, hash }  -> deposit, Gaian payment and treasury refill (or refund)
+//   POST { action: "settle", memo, hash? } -> deposit, Gaian payment and treasury refill (or refund);
+//        without hash the anchor looks for the memo on the ledger (a phone wallet paid a SEP-7 QR): 202 until it lands
 //   GET  ?memo=tq-…    -> that cash-out, with its refill's live Fystack status
 //   GET  ?account=G…   -> that account's last cash-outs
 import { verifySession } from "@/lib/anchor";
 import { MARKETS, marketOf } from "@/lib/gaian";
 import { fail, ipOf, json, limited } from "@/lib/http";
-import { cashoutStatus, cashoutsOf, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
+import { cashoutStatus, cashoutsOf, depositWithMemo, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
 
 export const maxDuration = 120;
 
@@ -27,8 +28,10 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   try {
     if (b.action === "settle") {
-      if (!/^tq-[0-9a-f]{12}$/.test(String(b.memo)) || !/^[0-9a-f]{64}$/.test(String(b.hash))) return fail("memo and a transaction hash are required");
-      return json(await settleCashout(String(b.memo), String(b.hash)));
+      if (!/^tq-[0-9a-f]{12}$/.test(String(b.memo)) || (b.hash !== undefined && !/^[0-9a-f]{64}$/.test(String(b.hash)))) return fail("a tq- memo (and optionally the payment's transaction hash) is required");
+      const hash = b.hash ? String(b.hash) : await depositWithMemo(String(b.memo));
+      if (!hash) return json({ pending: true, message: "no payment with this memo on the ledger yet" }, 202);
+      return json(await settleCashout(String(b.memo), hash));
     }
     const s = verifySession(req);
     if (!s) return fail("sign in with SEP-10 first", 401);

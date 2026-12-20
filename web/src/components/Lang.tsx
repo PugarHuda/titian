@@ -10,6 +10,14 @@ type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
     // cash out to a QR (Fystack + Gaian)
+    "Waiting for the payment from your phone wallet…": "Menunggu pembayaran dari wallet di HP…",
+    "No payment arrived within 4 minutes: quote again": "Tidak ada pembayaran dalam 4 menit: minta quote lagi",
+    "Pay from the same account in a phone wallet (SEP-7 QR)": "Bayar dari akun yang sama di wallet HP (QR SEP-7)",
+    "SEP-7 payment QR code": "QR pembayaran SEP-7",
+    "Open in a Stellar wallet": "Buka di wallet Stellar",
+    "pays the quote above; the anchor finds the memo on the ledger": "membayar quote di atas; anchor menemukan memonya di ledger",
+    "No fresh Reflector XLM price: try again in a minute": "Harga XLM dari Reflector belum segar: coba lagi semenit lagi",
+    "The DEX asks {x} XLM, over 3% above Reflector's price ({o} XLM): not paying": "DEX meminta {x} XLM, lebih dari 3% di atas harga Reflector ({o} XLM): tidak dibayar",
     "The USDC is back in your account.": "USDC sudah kembali ke akunmu.",
     "List it for sale": "Jual sekarang",
     "Gaian KYC": "KYC Gaian",
@@ -129,6 +137,14 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   },
   pt: {
     // cash out to a QR (Fystack + Gaian)
+    "Waiting for the payment from your phone wallet…": "Aguardando o pagamento da carteira no celular…",
+    "No payment arrived within 4 minutes: quote again": "Nenhum pagamento em 4 minutos: cote de novo",
+    "Pay from the same account in a phone wallet (SEP-7 QR)": "Pagar com a mesma conta numa carteira de celular (QR SEP-7)",
+    "SEP-7 payment QR code": "QR de pagamento SEP-7",
+    "Open in a Stellar wallet": "Abrir numa carteira Stellar",
+    "pays the quote above; the anchor finds the memo on the ledger": "paga a cotação acima; o anchor encontra o memo no ledger",
+    "No fresh Reflector XLM price: try again in a minute": "Sem preço recente de XLM na Reflector: tente de novo em um minuto",
+    "The DEX asks {x} XLM, over 3% above Reflector's price ({o} XLM): not paying": "A DEX pede {x} XLM, mais de 3% acima do preço da Reflector ({o} XLM): pagamento recusado",
     "The USDC is back in your account.": "O USDC voltou para a sua conta.",
     "List it for sale": "Colocar à venda",
     "Gaian KYC": "KYC na Gaian",

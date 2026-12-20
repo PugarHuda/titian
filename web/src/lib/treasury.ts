@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
 import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
-import { type Market, call, gaianReady, marketsOf, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
+import { type Market, MARKETS, call, gaianReady, marketOf, marketsOf, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
 import { kv } from "./http.ts";
 import { submitFresh } from "./ramp.ts";
 import POLICY from "./fystack-policy.json" with { type: "json" };
@@ -309,7 +309,7 @@ export async function qrWithdrawalStatus(id: string, memo: string, background: (
   if (typeof done === "string") {
     const d = JSON.parse(done) as { status: string; deposited: string; payment?: string; orderId?: string; fiat?: string; fiatCurrency?: string; refund?: string; reason?: string };
     if (d.status === "refunded") return { ...base, status: "refunded", stellar_transaction_id: d.deposited, message: d.reason, refunds: { amount_refunded: p.usdc, amount_fee: "0", payments: [{ id: d.refund, id_type: "stellar", amount: p.usdc, fee: "0" }] } };
-    return { ...base, status: d.status === "paid" ? "completed" : "pending_external", stellar_transaction_id: d.deposited, external_transaction_id: d.orderId, amount_out: String(d.fiat ?? p.amount), amount_out_asset: `iso4217:${d.fiatCurrency ?? (p.country === "VN" ? "VND" : "BRL")}`, message: `Paid the QR through Gaian (order ${d.orderId}); the anchor's Fystack treasury refills the payout float.` };
+    return { ...base, status: d.status === "paid" ? "completed" : "pending_external", stellar_transaction_id: d.deposited, external_transaction_id: d.orderId, amount_out: String(d.fiat ?? p.amount), amount_out_asset: `iso4217:${d.fiatCurrency ?? MARKETS[marketOf(p.country)].currency}`, message: `Paid the QR through Gaian (order ${d.orderId}); the anchor's Fystack treasury refills the payout float.` };
   }
   const hash = await depositWithMemo(memo);
   if (!hash) return { ...base, status: "pending_user_transfer_start", message: `Send ${p.usdc} USDC to ${p.to} with memo ${memo}.` };
