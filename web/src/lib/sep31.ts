@@ -10,7 +10,7 @@ import { Asset, BASE_FEE, Horizon, Memo, Operation, TransactionBuilder } from "@
 import { anchorKeypair } from "./anchor";
 import { kv } from "./http";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
-import { keyClient, readClient } from "./ramp";
+import { keyClient, readClient, submitFresh } from "./ramp";
 import { openBox, sealPayee } from "./seal";
 import { secretFor } from "./secrets";
 
@@ -80,14 +80,16 @@ export function offerFor(id: string, p: Payload): Promise<number | null> {
   return inFlight.get(id)!;
 }
 
-async function setEntry(h: Horizon.Server, acct: Horizon.AccountResponse, name: string, value: string | null) {
+// A claim (exclusive) must fail when the sequence moved: that is how only one of two racing
+// servers gets past it. Plain bookkeeping writes are resequenced and retried instead.
+async function setEntry(h: Horizon.Server, acct: Horizon.AccountResponse, name: string, value: string | null, exclusive = false) {
   const kp = anchorKeypair();
   const tx = new TransactionBuilder(acct, { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
     .addOperation(Operation.manageData({ name, value }))
     .setTimeout(60)
     .build();
   tx.sign(kp);
-  await h.submitTransaction(tx);
+  await (exclusive ? h.submitTransaction(tx) : submitFresh(kp, tx));
 }
 
 async function list(id: string, p: Payload): Promise<number | null> {
@@ -105,7 +107,7 @@ async function list(id: string, p: Payload): Promise<number | null> {
   // with a bad sequence and lists nothing. A failed listing leaves the claim at "pending",
   // which never lists twice by itself: recover() below finishes it.
   try {
-    await setEntry(h, acct, dataKey(id), "pending");
+    await setEntry(h, acct, dataKey(id), "pending", true);
   } catch {
     return null;
   }
@@ -177,7 +179,7 @@ async function refund(id: string, p: Payload, offerId: number) {
   const acct = await h.loadAccount(kp.publicKey());
   if ((acct.data_attr as Record<string, string>)[claim]) return;
   try {
-    await setEntry(h, acct, claim, "1");
+    await setEntry(h, acct, claim, "1", true);
   } catch {
     return; // another instance claimed it, or the sequence moved: try again on the next poll
   }
@@ -197,7 +199,7 @@ async function refund(id: string, p: Payload, offerId: number) {
     .setTimeout(60)
     .build();
   tx.sign(kp);
-  await h.submitTransaction(tx);
+  await submitFresh(kp, tx);
 }
 
 /**

@@ -1,0 +1,33 @@
+// Check for the shared-key fix in src/lib/ramp.ts: builds a Soroban call and a classic payment,
+// spends their sequence number with another transaction first, then sends them. Without the fix
+// both fail with txBadSeq; with it both land. usage: node scripts/seq-race.ts
+import assert from "node:assert/strict";
+import { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { HORIZON_URL, PASSPHRASE } from "../src/lib/config.ts";
+import { keyClient, submitFresh } from "../src/lib/ramp.ts";
+
+const kp = Keypair.random();
+const h = new Horizon.Server(HORIZON_URL);
+assert.ok((await fetch(`https://friendbot.stellar.org?addr=${kp.publicKey()}`)).ok, "friendbot");
+const bump = async () => {
+  const t = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+    .addOperation(Operation.bumpSequence({ bumpTo: "0" })).setTimeout(60).build();
+  t.sign(kp);
+  await h.submitTransaction(t); // uses the sequence number the transaction under test was built on
+};
+
+// Soroban: a read call sent as a transaction (force), built before the sequence moves
+const call = await (await keyClient(kp.secret())).config();
+await bump();
+const sent = await call.signAndSend({ force: true });
+assert.equal(sent.getTransactionResponse?.status, "SUCCESS");
+console.log("soroban: resequenced and landed", sent.sendTransactionResponse?.hash);
+
+// classic: a payment to itself, built before the sequence moves
+const pay = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
+  .addOperation(Operation.payment({ destination: kp.publicKey(), asset: Asset.native(), amount: "1" })).setTimeout(60).build();
+pay.sign(kp);
+await bump();
+const r = await submitFresh(kp, pay);
+assert.ok(r.successful);
+console.log("classic: resequenced and landed", r.hash);

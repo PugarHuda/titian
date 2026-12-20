@@ -11,13 +11,14 @@
 //
 // The user's USDC therefore sits in MPC custody, not in a hot key, from the moment it arrives;
 // the hot key only ever holds one float, which the treasury tops up under a written policy.
-import { Asset, BASE_FEE, Horizon, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, BASE_FEE, Horizon, Memo, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
 import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
 import { call, gaianReady, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
 import { kv } from "./http.ts";
+import { submitFresh } from "./ramp.ts";
 import POLICY from "./fystack-policy.json" with { type: "json" };
 
 export const USDC_ASSET = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b"; // Fystack's id for Circle testnet USDC
@@ -138,7 +139,7 @@ async function refund(p: Pending, memo: string, amount: string, why: string) {
     .addMemo(Memo.text(`refund ${memo}`.slice(0, 28)))
     .setTimeout(60).build();
   tx.sign(kp);
-  const sent = await h.submitTransaction(tx);
+  const sent = await submitFresh(kp, tx);
   const refill = await refillHot(amount, `${memo}:refund`, `Titian refill after refunding cash-out ${memo}: ${why}`.slice(0, 200));
   return { refunded: amount, refund: sent.hash, reason: why, refill };
 }
@@ -159,7 +160,7 @@ async function payOut(p: Pending, memo: string, hash: string) {
     o = await orderQr(kp.publicKey(), p.qr, p.amount, p.country);
     const tx = TransactionBuilder.fromXDR(o.xdr, PASSPHRASE);
     tx.sign(kp);
-    sent = await new Horizon.Server(HORIZON_URL).submitTransaction(tx);
+    sent = await submitFresh(kp, tx as Transaction);
   } catch (e) {
     // nothing left the hot account: give the user their USDC back
     return finish({ ...base, status: "refunded", ...(await refund(p, memo, received.amount, `Gaian could not take the order: ${(e as Error).message}`)) });

@@ -1,19 +1,66 @@
-import { Keypair, contract, rpc } from "@stellar/stellar-sdk";
-import { CONTRACT_ID, PASSPHRASE, RPC_URL } from "./config.ts";
+import { Horizon, Keypair, Transaction, TransactionBuilder, contract, rpc, xdr } from "@stellar/stellar-sdk";
+import { CONTRACT_ID, HORIZON_URL, PASSPHRASE, RPC_URL } from "./config.ts";
 
 // The contract spec is read from the chain, so these clients always match the deployed wasm.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Ramp = contract.Client & Record<string, (args?: any, opts?: any) => Promise<contract.AssembledTransaction<any>>>;
 
-// The SDK's signAndSend resolves even when the transaction FAILED on-chain; only reading
-// `.result` throws. Callers that only read the hash would report success, so every client
-// below checks the status here, in the one place they all go through.
-const signAndSend = contract.AssembledTransaction.prototype.signAndSend;
-contract.AssembledTransaction.prototype.signAndSend = async function (this: contract.AssembledTransaction<unknown>, ...a: Parameters<typeof signAndSend>) {
-  const sent = await signAndSend.apply(this, a);
-  if (sent.getTransactionResponse?.status === "FAILED") throw new Error("the transaction failed on-chain: please try again");
-  return sent;
+// Every client sends through AssembledTransaction.prototype.send (signAndSend is an instance
+// field, so it cannot be patched; send can). Two fixes live here, in the one place they all pass:
+// - the SDK resolves even when the transaction FAILED on-chain; callers that only read the hash
+//   would report success, so a failed status throws.
+// - the anchor key is shared by every request, so a transaction built on a sequence number that
+//   another request has since used is refused (txBadSeq): rebuild it on the fresh sequence, sign
+//   it again with the client's own signer, and resend, up to twice.
+const send = contract.AssembledTransaction.prototype.send;
+contract.AssembledTransaction.prototype.send = async function (this: contract.AssembledTransaction<unknown>, watcher?: Parameters<typeof send>[0]) {
+  for (let n = 0; ; n++) {
+    let sent: Awaited<ReturnType<typeof send>>;
+    try {
+      sent = await send.call(this, watcher);
+    } catch (e) {
+      const sign = this.options.signTransaction;
+      if (n >= 2 || typeof sign !== "function" || !badSeq(e) || !this.signed) throw e;
+      await new Promise((r) => setTimeout(r, 300 + Math.random() * 700));
+      const acct = await new rpc.Server(this.options.rpcUrl).getAccount(this.signed.source);
+      const b = new TransactionBuilder(acct, { fee: this.signed.fee, networkPassphrase: PASSPHRASE, sorobanData: this.simulationData.transactionData });
+      opsOf(this.signed).forEach((op) => b.addOperation(op));
+      this.built = b.setTimeout(this.options.timeoutInSeconds ?? 300).build();
+      const { signedTxXdr } = await sign(this.built.toXDR(), { networkPassphrase: PASSPHRASE });
+      this.signed = TransactionBuilder.fromXDR(signedTxXdr, PASSPHRASE) as Transaction;
+      continue;
+    }
+    if (sent.getTransactionResponse?.status === "FAILED") throw new Error("the transaction failed on-chain: please try again");
+    return sent;
+  }
 };
+
+const opsOf = (tx: Transaction): xdr.Operation[] => tx.tx.operations;
+
+const badSeq = (e: unknown) => {
+  const r = (e as { response?: { data?: { extras?: { result_codes?: { transaction?: string } } } } })?.response;
+  return r?.data?.extras?.result_codes?.transaction === "tx_bad_seq" || /txBadSeq|tx_bad_seq/.test(String((e as Error)?.message ?? ""));
+};
+
+/** Submits a classic transaction signed by `kp`; if its sequence number was used meanwhile by
+ *  another request on the same key, rebuilds it (same operations, memo and time bounds) on the
+ *  fresh sequence and resubmits, up to twice. */
+export async function submitFresh(kp: Keypair, tx: Transaction) {
+  const h = new Horizon.Server(HORIZON_URL);
+  for (let n = 0; ; n++) {
+    try {
+      return await h.submitTransaction(tx);
+    } catch (e) {
+      if (n >= 2 || !badSeq(e)) throw e;
+      await new Promise((r) => setTimeout(r, 300 + Math.random() * 700));
+      const b = new TransactionBuilder(await h.loadAccount(kp.publicKey()), { fee: tx.fee, networkPassphrase: PASSPHRASE, memo: tx.memo, timebounds: tx.timeBounds });
+      opsOf(tx).forEach((op) => b.addOperation(op));
+      if (!tx.timeBounds) b.setTimeout(60);
+      tx = b.build();
+      tx.sign(kp);
+    }
+  }
+}
 
 // The public testnet RPC sheds load with -32004 "preflight queue full; retry later". Every
 // client simulates through this one method, so the retry lives here: three tries, 0.4 s then 1.2 s.

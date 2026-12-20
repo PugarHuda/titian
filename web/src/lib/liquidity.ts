@@ -6,7 +6,7 @@ import { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } from
 import { anchorKeypair } from "./anchor";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
 import { kv } from "./http";
-import { keyClient, listOffers } from "./ramp";
+import { keyClient, listOffers, submitFresh } from "./ramp";
 import { sealPayee } from "./seal";
 
 const LOW = Number(process.env.EUR_LOW ?? 40), SIZE = 150;
@@ -36,7 +36,7 @@ export async function topUpEur(): Promise<{ float: number; opened?: number }> {
       .addOperation(Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "4000", destination: kp.publicKey(), destAsset: USDC, destAmount: String(need - Math.floor(held)) }))
       .setTimeout(60).build();
     tx.sign(kp);
-    await h.submitTransaction(tx);
+    await submitFresh(kp, tx);
   }
   const c = await keyClient(secret);
   const { hash, box } = sealPayee(PAYEE);
