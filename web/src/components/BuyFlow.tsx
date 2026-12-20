@@ -364,6 +364,7 @@ export function BuyFlow({
                       <span className="k">
                         {o.expires ? "a remittance cash-out" : o.rail}, seller {short(o.seller)}, {o.fills} sale{o.fills === 1 ? "" : "s"}
                         {o.premiumBps !== null ? `, follows the oracle ${o.premiumBps >= 0 ? "+" : ""}${o.premiumBps / 100}%` : ""}
+                        {o.fills + o.lost > 0 ? `, ${Math.round((100 * o.fills) / (o.fills + o.lost))}% completed` : ""}
                         {o.avgMin !== null ? `, releases in ~${Math.max(1, o.avgMin)} min` : ""}
                         {o.lost ? `, ${o.lost} dispute${o.lost === 1 ? "" : "s"} lost` : ""}
                         {o.min > 1 || o.max ? `, orders ${o.min}–${o.max || "any"} USDC` : ""}

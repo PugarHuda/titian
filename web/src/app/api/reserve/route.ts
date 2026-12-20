@@ -3,6 +3,7 @@
 // The buyer never pays fees; the anchor key relays.
 import { txRef, verifyJwt } from "@/lib/anchor";
 import { ipOf, fail, json, limited, toStroops } from "@/lib/http";
+import { reportsOf } from "@/lib/med";
 import { type OnwardArg, cancel, contractError, hasUsdcTrustline, intentView, openIntent, reserve } from "@/lib/relay";
 import { readClient } from "@/lib/ramp";
 import { sealPayee } from "@/lib/seal";
@@ -40,6 +41,9 @@ export async function POST(req: Request) {
   if (fresh && ((await limited(`new-acct:${recipient}`, 2, 3600)) || (await limited(`new-ip:${ipOf(req)}`, 8, 3600)))) {
     return fail("new accounts can open two orders an hour: finish or cancel the one you have, or wait a little", 429);
   }
+  // a seller reported a reversed transfer from this account (Pix MED style, lib/med.ts)
+  const med = await reportsOf(recipient);
+  if (med.length) return fail(`a seller reported a reversed bank transfer from this account (order #${med[0].intentId}); it cannot reserve through this anchor until ${new Date((med[0].at + 30 * 86400) * 1000).toISOString().slice(0, 10)}`, 403);
   // a remittance never lands in the wallet, so it needs no trustline
   const tl = onward ? true : await hasUsdcTrustline(recipient);
   if (tl === "no-account") return fail("that Stellar account does not exist yet: use \"Test wallet\" or fund it first");

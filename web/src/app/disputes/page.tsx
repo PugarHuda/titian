@@ -1,4 +1,5 @@
 import { Disputes } from "@/components/Disputes";
+import { MedReport } from "@/components/MedReport";
 
 export default function DisputesPage() {
   return (
@@ -12,6 +13,7 @@ export default function DisputesPage() {
         </p>
       </div>
       <Disputes />
+      <MedReport />
     </div>
   );
 }
