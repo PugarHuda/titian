@@ -49,7 +49,8 @@ flowchart TD
 **One minute instead:** https://titian-six.vercel.app/judge → **Run the whole tour**. It plays a new user on testnet:
 a test wallet reserves a seller's USDC, tries the five attacks below (the contract refuses each and names the
 check), settles with a proof, opens a dispute on a second order, and cashes out through SEP-6, linking every
-transaction. The steps below do the same by hand.
+transaction. A recording of one run (86 s, no narration): [`docs/judge-mode.mp4`](docs/judge-mode.mp4). The steps
+below do the same by hand.
 
 1. https://titian-six.vercel.app/buy → **Test wallet** → **Reserve 10 USDC**.
 2. Open **Try to cheat the contract first** and press each attack: the contract names the check that failed.

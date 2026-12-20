@@ -92,8 +92,8 @@ export function JudgeTour() {
       <button type="button" className="btn light wide" disabled={busy} onClick={run}>{busy ? "Running on testnet…" : rows.length ? "Run it again" : "Run the whole tour"}</button>
       <ol className="checks mt" aria-live="polite">
         {rows.map((r, k) => (
-          <li key={k}>
-            <b className={r.ok === false ? "err" : "okmsg"}>{r.ok === false ? "✗" : "✓"} {r.title}</b> {r.text}{" "}
+          <li key={k} className={r.ok === false ? "no" : r.ok ? "yes" : undefined}>
+            <b>{r.title}</b> {r.text}{" "}
             {r.link && <a href={r.link[0]} target="_blank" rel="noreferrer">{r.link[1]}</a>}
           </li>
         ))}

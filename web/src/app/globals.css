@@ -358,6 +358,8 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 .checks ul { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; font-size: 0.85rem; }
 .checks li.yes::before { content: "✓ "; color: #6fcf97; font-weight: 700; }
 .checks li.no::before { content: "✕ "; color: #ff8a5c; font-weight: 700; }
+.checks li.yes::before, .checks li.no::before { border: 0; transform: none; width: auto; height: auto; top: 8px; }
+.checks li:not(.yes):not(.no)::before { border-color: #6b706e; }
 .checks.bad { border: 1px solid #ff8a5c; border-radius: 8px; padding: 8px 12px; }
 .receipt-hash { display: block; margin: 6px 0; font-size: 0.75rem; } .receipt-hash input { font-size: 0.75rem; }
 .badge.gold { border-color: #e8c468; color: #e8c468; }
