@@ -262,29 +262,28 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         <button className="btn light wide" onClick={connect}>{t("Connect a wallet")}</button>
         {w24 && (
           <button type="button" className="btn ghost wide mt" onClick={() => { setSep7Mode(true); setAddr(w24.account); refresh(w24.account); }}>
-            My wallet cannot sign here: give me a SEP-7 link
+            {t("My wallet cannot sign here: give me a SEP-7 link")}
           </button>
         )}
         {w24 && !classicOpen && (
           <button type="button" className="btn ghost wide mt" onClick={() => setClassicOpen(true)}>
-            My wallet only sends USDC to the anchor
+            {t("My wallet only sends USDC to the anchor")}
           </button>
         )}
         {w24 && classicOpen && !classic && (
           <div className="mt">
             <p className="hint">
-              Your wallet sends the USDC to Titian&apos;s anchor account, which lists it as a cash-out offer to your account. The
-              anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.
+              {t("Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.")}
             </p>
-            <label htmlFor="ccur">Currency</label>
+            <label htmlFor="ccur">{t("Currency")}</label>
             <select id="ccur" value={currency} onChange={(e) => setCurrency(e.target.value)}>
               {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
             </select>
-            <label htmlFor="cpayee">Your account that buyers pay</label>
+            <label htmlFor="cpayee">{t("Your account that buyers pay")}</label>
             <input id="cpayee" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder="IBAN, Pix key, CLABE…" />
             <label htmlFor="camt">USDC</label>
             <input id="camt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <button type="button" className="btn light wide mt" disabled={!payee.trim() || !Number(amount)} onClick={classicStart}>Get payment instructions</button>
+            <button type="button" className="btn light wide mt" disabled={!payee.trim() || !Number(amount)} onClick={classicStart}>{t("Get payment instructions")}</button>
           </div>
         )}
         {classic && (
@@ -385,8 +384,8 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         </button>
         {sep7 && (
           <div className="note mt">
-            <a href={sep7}>Sign in my wallet (SEP-7)</a>{" "}
-            <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(sep7)}>Copy the link</button>
+            <a href={sep7}>{t("Sign in my wallet (SEP-7)")}</a>{" "}
+            <button type="button" className="linkish" onClick={() => navigator.clipboard?.writeText(sep7)}>{t("Copy the link")}</button>
           </div>
         )}
         {msg && (

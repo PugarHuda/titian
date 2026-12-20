@@ -34,8 +34,13 @@ export default async function Stats() {
       </p>
       <p className="note">
         Wallet compatibility: SDF&apos;s anchor test suite (<code>@stellar/anchor-tests</code>) runs against this site every 6 hours
-        on SEP-1, 6, 10, 12, 24 (deposit and withdraw), 31 and 38: 128 of 138 pass, none fail, 10 need a hand-picked transaction.{" "}
-        <a href="https://github.com/PugarHuda/titian/actions/workflows/live.yml">Latest runs</a>.
+        on SEP-1, 6, 10, 12, 24 (deposit and withdraw), 31 and 38, next to four wallet journeys played end to end: 128 of 138
+        tests pass, none fail, 10 need a hand-picked transaction. Latest run:{" "}
+        {s.liveChecks ? (
+          <a href={s.liveChecks.url} className={s.liveChecks.ok ? "okmsg" : "err"}>
+            {s.liveChecks.ok ? "passed" : "failed"}, {new Date(s.liveChecks.at).toUTCString().slice(5, 22)} UTC
+          </a>
+        ) : <a href="https://github.com/PugarHuda/titian/actions/workflows/live.yml">on GitHub</a>}.
       </p>
       <p className="note">
         Since this contract was deployed: {s.allTime.settled} of {s.allTime.orders} orders settled, {f(s.allTime.volume)} USDC released,

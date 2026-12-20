@@ -47,6 +47,11 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     verifyLede: "Tempel klaim Reclaim dan browser-mu menjalankan pengecekan yang sama dengan kontrak sebelum melepas USDC: menyusun ulang hash klaim, memulihkan attestor dari tanda tangannya, lalu membandingkan keduanya dengan rail yang terdaftar on-chain. Tidak ada yang dikirim ke server Titian.",
     "Open to everyone": "Terbuka untuk semua", "Orders in dispute": "Pesanan dalam sengketa",
     disputesLede: "Panel memberi suara untuk setiap pesanan yang dibekukan: USDC hanya bisa dikirim ke pembeli atau kembali ke penjual, tidak ke tempat lain. Penjual tetap bisa melepasnya, dan bukti yang valid tetap menyelesaikannya.",
+    "My wallet cannot sign here: give me a SEP-7 link": "Wallet-ku tidak bisa tanda tangan di sini: beri link SEP-7",
+    "My wallet only sends USDC to the anchor": "Wallet-ku hanya bisa mengirim USDC ke anchor",
+    "Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.": "Wallet-mu mengirim USDC ke akun anchor Titian, yang lalu mendaftarkannya sebagai penawaran pencairan ke rekeningmu. Anchor memegangnya hanya beberapa detik sampai terdaftar; kalau dalam dua hari tidak ada pembeli yang membayarmu, USDC kembali ke wallet-mu.",
+    Currency: "Mata uang", "Your account that buyers pay": "Rekeningmu yang dibayar pembeli", "Get payment instructions": "Dapatkan instruksi pembayaran",
+    "Sign in my wallet (SEP-7)": "Tanda tangani di wallet-ku (SEP-7)", "Copy the link": "Salin link",
     "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
@@ -85,6 +90,11 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     verifyLede: "Cole uma claim da Reclaim e seu navegador roda as mesmas checagens que o contrato faz antes de liberar USDC: refaz o hash da claim, recupera o atestador pela assinatura e compara os dois com o rail registrado on-chain. Nada é enviado ao servidor da Titian.",
     "Open to everyone": "Aberto a todos", "Orders in dispute": "Pedidos em disputa",
     disputesLede: "Um painel vota em cada pedido congelado: o USDC só pode ir para o comprador ou voltar ao vendedor, para nenhum outro lugar. O vendedor ainda pode liberar, e uma prova válida ainda liquida o pedido.",
+    "My wallet cannot sign here: give me a SEP-7 link": "Minha carteira não assina aqui: quero um link SEP-7",
+    "My wallet only sends USDC to the anchor": "Minha carteira só envia USDC para a âncora",
+    "Your wallet sends the USDC to Titian's anchor account, which lists it as a cash-out offer to your account. The anchor holds it until it is listed, a few seconds; if no buyer pays you within two days it goes back to your wallet.": "Sua carteira envia o USDC para a conta da âncora da Titian, que o lista como oferta de saque para sua conta. A âncora o guarda só alguns segundos até listar; se ninguém pagar você em dois dias, ele volta para sua carteira.",
+    Currency: "Moeda", "Your account that buyers pay": "Sua conta que os compradores pagam", "Get payment instructions": "Receber instruções de pagamento",
+    "Sign in my wallet (SEP-7)": "Assinar na minha carteira (SEP-7)", "Copy the link": "Copiar o link",
     "Sell to buyers": "Vender para compradores", "Cash out to my bank": "Sacar para minha conta", "Connect your wallet": "Conecte sua carteira",
   },
 };

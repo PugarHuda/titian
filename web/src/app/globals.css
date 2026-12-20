@@ -297,7 +297,8 @@ details summary { cursor: pointer; font-size: 0.84rem; color: #c9cdcb; margin-to
 @media (max-width: 560px) {
   .top { flex-direction: column; }
   .brand { border-right: 0; border-bottom: 1px solid var(--line); }
-  .top nav { padding: 6px 10px; }
+  .top nav { padding: 6px 10px; gap: 0; }
+  .top nav a { padding: 6px 8px; font-size: 0.88rem; }
   .grid4 { grid-template-columns: 1fr; }
   .grid4 > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
   .balance { font-size: 2.5rem; margin-top: 40px; }

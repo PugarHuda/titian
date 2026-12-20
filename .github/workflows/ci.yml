@@ -17,3 +17,4 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npx next typegen && npx tsc --noEmit
+      - run: npm test

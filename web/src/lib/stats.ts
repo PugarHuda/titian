@@ -46,8 +46,13 @@ export async function stats() {
   const t0 = Date.now();
   const attestorUp = await fetch("https://attestor.reclaimprotocol.org:444/browser-rpc", { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
   const attestor = { up: attestorUp, ms: Date.now() - t0 };
+  // the latest scheduled run of the live checks (anchor tests and wallet journeys), from GitHub
+  const live = await fetch("https://api.github.com/repos/PugarHuda/titian/actions/workflows/live.yml/runs?per_page=1&status=completed", {
+    headers: { accept: "application/vnd.github+json", "user-agent": "titian-stats" }, signal: AbortSignal.timeout(4000),
+  }).then((r) => r.json(), () => null).then((j) => j?.workflow_runs?.[0] as { conclusion: string; updated_at: string; html_url: string } | undefined, () => undefined);
   return {
     attestor,
+    liveChecks: live ? { ok: live.conclusion === "success", at: live.updated_at, url: live.html_url } : null,
     allTime: { orders: Number(t.orders), settled: Number(t.settled), volume: n(t.volume), disputes: Number(t.disputes) },
     week: {
       orders: signaled.size,
