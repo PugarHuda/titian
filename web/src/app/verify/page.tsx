@@ -1,3 +1,4 @@
+import { AttestCheck } from "@/components/AttestCheck";
 import { Verify } from "@/components/Verify";
 
 export const metadata = { title: "Verify a proof · Titian" };
@@ -15,6 +16,7 @@ export default function VerifyPage() {
         </p>
       </div>
       <Verify />
+      <AttestCheck />
     </div>
   );
 }

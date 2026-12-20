@@ -1,9 +1,10 @@
 // Demo rail only: simulates the bank transfer and has the demo attestor sign the claim.
 import { signDemoClaim } from "@/lib/demoAttest";
-import { fail, json } from "@/lib/http";
+import { fail, ipOf, json, limited } from "@/lib/http";
 import { contractError, fulfill, intentView } from "@/lib/relay";
 
 export async function POST(req: Request) {
+  if (await limited(`prove-demo:${ipOf(req)}`, 20, 600)) return fail("too many requests from here: try again in a few minutes", 429);
   const { intentId } = await req.json();
   try {
     const i = await intentView(Number(intentId));

@@ -1,0 +1,94 @@
+// Gaian (https://developer.gaian.network): the cash-out when no Titian buyer is around. A Stellar
+// wallet pays a local QR code (PIX, VietQR, …) in USDC and the beneficiary receives fiat. The
+// sandbox settles on Stellar testnet with Circle's testnet USDC and simulates the payout.
+import { createHmac, randomUUID } from "node:crypto";
+import { kv } from "./http.ts";
+
+const BASE = process.env.GAIAN_BASE ?? "https://sandbox.gaian.network";
+const SANDBOX = BASE.includes("sandbox");
+export const gaianReady = () => Boolean(process.env.GAIAN_KEY && process.env.GAIAN_SECRET);
+
+// The sandbox's own test QR codes (developer.gaian.network/v2/introduction#sandbox-test-data)
+export const SANDBOX_QR = {
+  BRL: "00020126380014br.gov.bcb.pix0116test@example.com520400005303986540525.005802BR5913FULANO DE TAL6009SAO PAULO62070503***6304EC18",
+  VND: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B",
+};
+
+/** Signed call: HMAC-SHA256(secret, key + METHOD + path + query + body + timestamp), base64url
+ *  with its padding kept; the body is compact JSON with top-level keys sorted. */
+export const canonical = (data?: Record<string, unknown>) =>
+  data ? JSON.stringify(Object.fromEntries(Object.entries(data).sort(([a], [b]) => (a < b ? -1 : 1)))) : "";
+export const sign = (key: string, secret: string, method: string, path: string, body: string, ts: string) =>
+  createHmac("sha256", secret).update(key + method + path + "" + body + ts).digest("base64").replace(/\+/g, "-").replace(/\//g, "_");
+
+async function call<T>(method: "GET" | "POST", path: string, data?: Record<string, unknown>, extra: Record<string, string> = {}): Promise<T> {
+  const key = process.env.GAIAN_KEY!, secret = process.env.GAIAN_SECRET!;
+  const body = canonical(data);
+  const ts = Math.floor(Date.now() / 1000).toString();
+  const sig = sign(key, secret, method, path, body, ts);
+  const r = await fetch(BASE + path, {
+    method,
+    headers: { "content-type": "application/json", "X-Gaian-Key": key, "X-Gaian-Timestamp": ts, "X-Gaian-Signature": sig, "X-Request-ID": randomUUID(), ...extra },
+    body: body || undefined,
+    cache: "no-store",
+  });
+  const j = (await r.json().catch(() => ({}))) as { data?: T; error?: { message?: string; code?: string }; message?: string };
+  if (!r.ok || j.error) throw new Error(`Gaian ${path}: ${j.error?.message ?? j.message ?? r.status}`);
+  return (j.data ?? j) as T;
+}
+
+/** One Gaian user per Stellar account, with its wallet linked. In the sandbox it gets Gaian's test
+ *  KYC so a judge can pay at once; in production the user goes through Gaian's hosted KYC link. */
+async function userFor(account: string, country: string): Promise<string> {
+  const k = `titian:gaian:user:${account}`;
+  const cached = (await kv([["GET", k]]))?.[0];
+  if (typeof cached === "string") return cached;
+  const { userId } = await call<{ userId: string }>("POST", "/api/v2/users");
+  await call("POST", `/api/v2/users/${userId}/wallets`, { address: account, chain: "stellar" });
+  if (!SANDBOX) throw new Error("production needs the user's own KYC: POST /api/v2/users/{id}/kyc-url");
+  await call("POST", `/api/v2/users/${userId}/kyc`, {
+    email: `${account.slice(0, 12).toLowerCase()}@sandbox.titian.test`,
+    firstName: "Sandbox", lastName: "Payer", dateOfBirth: "1990-01-15", nationality: country,
+    type: "PASSPORT", nationalId: account.slice(1, 13), expiryDate: "2030-01-01",
+    addressLine1: "1 Test Street", city: "Test City", countryOfResidence: country, occupation: "OCC1",
+  });
+  await kv([["SET", k, userId, "EX", String(30 * 86400)]]);
+  return userId;
+}
+
+type Market = { country: string; status: string };
+async function waitApproved(userId: string, country: string) {
+  for (let n = 0; n < 15; n++) {
+    const m = await call<Market[] | { markets: Market[] }>("GET", `/api/v2/users/${userId}/markets`);
+    const list = Array.isArray(m) ? m : m.markets ?? [];
+    if (list.find((x) => x.country === country)?.status === "APPROVED") return;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`Gaian has not approved ${country} for this user yet, try again in a minute`);
+}
+
+export type GaianOrder = { orderId: string; xdr: string; memo?: string; usdc: string; fiat: number; fiatCurrency: string; feeUsd: string; expiresAt: string };
+
+/** Quote and place an order paying `qr` (amount in the QR's fiat) from `account`'s USDC. The
+ *  returned XDR is an unsigned Stellar payment, memo included, for the wallet to sign. */
+export async function orderQr(account: string, qr: string, amount: number, country: string): Promise<GaianOrder> {
+  const userId = await userFor(account, country);
+  await waitApproved(userId, country);
+  const q = await call<{ quoteId: string; fiatAmount: number; fiatCurrency: string; protocolFeeUsd: string }>("POST", "/api/v2/quote", {
+    qrString: qr, amount, country, chainId: 148, settlementCurrency: "USDC", userId, fromAddress: account,
+  });
+  const o = await call<{ orderId: string; encodedTransaction: string; memo?: string; settlementAmount: string; expiresAt: string }>("POST", "/api/v2/orders", { quoteId: q.quoteId });
+  return { orderId: o.orderId, xdr: o.encodedTransaction, memo: o.memo, usdc: o.settlementAmount, fiat: q.fiatAmount, fiatCurrency: q.fiatCurrency, feeUsd: q.protocolFeeUsd, expiresAt: o.expiresAt };
+}
+
+/** Tells Gaian the payment landed, then follows the order to a final state (about 10 s). */
+export async function settleQr(orderId: string, transactionHash: string) {
+  await call("POST", `/api/v2/orders/${encodeURIComponent(orderId)}/verify`, { transactionHash });
+  let last = { status: 0 as number | string, statusLabel: "verified" };
+  for (let n = 0; n < 10; n++) {
+    last = await call<typeof last>("GET", `/api/v2/orders/${encodeURIComponent(orderId)}`);
+    if (["completed", "failed", "refunded"].includes(String(last.statusLabel))) break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return last;
+}

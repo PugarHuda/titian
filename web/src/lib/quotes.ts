@@ -11,11 +11,15 @@ export async function feeBps(): Promise<number> {
   return Number((await (await readClient()).config()).result.fee_bps);
 }
 
-export async function bestOffer(currency: string, usdc = 0) {
-  // an offer that can take an order of this size: enough left, and inside its min/max order
+type Fit = { currency: string; available: bigint; min_order: bigint; max_order: bigint };
+/** An offer that can take an order of `usdc` (0: any size it allows): enough left, inside its min/max. */
+export function fits(o: Fit, currency: string, usdc: number) {
   const want = BigInt(Math.round(usdc * 1e7));
-  const offers = (await listOffers()).filter((o) =>
-    o.currency === currency && o.available >= want && (usdc === 0 ? o.min_order <= o.available : want >= o.min_order) && (o.max_order === 0n || want <= o.max_order));
+  return o.currency === currency && o.available >= want && (usdc === 0 ? o.min_order <= o.available : want >= o.min_order) && (o.max_order === 0n || want <= o.max_order);
+}
+
+export async function bestOffer(currency: string, usdc = 0) {
+  const offers = (await listOffers()).filter((o) => fits(o, currency, usdc));
   offers.sort((a, b) => Number(a.price_e7 - b.price_e7));
   return offers[0] ?? null;
 }

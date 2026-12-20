@@ -9,6 +9,13 @@ import { useEffect, useSyncExternalStore } from "react";
 type Lang = "en" | "id" | "pt";
 const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
   id: {
+    // judge mode
+    "Run the whole tour": "Jalankan seluruh tur", "Run it again": "Jalankan lagi", "Running on testnet…": "Berjalan di testnet…",
+    Dispute: "Sengketa", Juror: "Juri", "Cash out (SEP-6)": "Cairkan (SEP-6)", "Pay a PIX QR (Gaian)": "Bayar QR PIX (Gaian)",
+    "Cheat: Pay 1 cent less than the order": "Curang: bayar 1 sen kurang dari order", "Cheat: Pay someone else, claim it anyway": "Curang: bayar orang lain, tetap klaim",
+    "Cheat: Reuse a proof made for another order": "Curang: pakai ulang bukti order lain", "Cheat: Replay a transfer from yesterday": "Curang: putar ulang transfer kemarin",
+    "Cheat: Edit one byte of a signed record": "Curang: ubah satu byte catatan bertanda tangan",
+    "Check a reputation attestation": "Cek atestasi reputasi", "Fetch and check": "Ambil dan cek", "Check pasted attestation": "Cek atestasi yang ditempel",
     // navigation and landing
     "Sell or cash out": "Jual atau cairkan", "Use from a wallet": "Pakai dari wallet", Disputes: "Sengketa", Receipts: "Bukti",
     Numbers: "Angka", "Buy USDC": "Beli USDC", "Peer-to-peer USDC on Stellar": "USDC peer-to-peer di Stellar",
@@ -59,6 +66,13 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
+    // judge mode
+    "Run the whole tour": "Rodar o tour completo", "Run it again": "Rodar de novo", "Running on testnet…": "Rodando na testnet…",
+    Dispute: "Disputa", Juror: "Jurado", "Cash out (SEP-6)": "Sacar (SEP-6)", "Pay a PIX QR (Gaian)": "Pagar um QR PIX (Gaian)",
+    "Cheat: Pay 1 cent less than the order": "Fraude: pagar 1 centavo a menos", "Cheat: Pay someone else, claim it anyway": "Fraude: pagar outra pessoa e reivindicar mesmo assim",
+    "Cheat: Reuse a proof made for another order": "Fraude: reusar a prova de outro pedido", "Cheat: Replay a transfer from yesterday": "Fraude: repetir uma transferência de ontem",
+    "Cheat: Edit one byte of a signed record": "Fraude: editar um byte de um registro assinado",
+    "Check a reputation attestation": "Verificar um atestado de reputação", "Fetch and check": "Buscar e verificar", "Check pasted attestation": "Verificar o atestado colado",
     "Sell or cash out": "Vender ou sacar", "Use from a wallet": "Usar de uma carteira", Disputes: "Disputas", Receipts: "Recibos",
     Numbers: "Números", "Buy USDC": "Comprar USDC", "Peer-to-peer USDC on Stellar": "USDC peer-to-peer na Stellar",
     "Bank transfer in, USDC out": "Entra Pix, sai USDC", "See how it settles": "Veja como liquida",

@@ -7,9 +7,11 @@ import { useState } from "react";
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { EXPERT, HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
 import { signIn } from "@/lib/wallet";
+import { useT } from "./Lang";
 
 type Row = { title: string; text: string; ok?: boolean; link?: [string, string] };
 type Offer = { id: number; currency: string; available: number; min: number; max: number; paused: boolean; gated: boolean };
+type Offers = { offers: Offer[]; jurorStake?: number; pool?: string[] };
 const ATTACKS = ["underpay", "stranger", "other", "old", "forge"] as const;
 
 const post = async <T,>(url: string, body: unknown): Promise<T> => {
@@ -19,6 +21,7 @@ const post = async <T,>(url: string, body: unknown): Promise<T> => {
 };
 
 export function JudgeTour() {
+  const t = useT();
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -42,7 +45,7 @@ export function JudgeTour() {
       add({ title: "Test wallet", text: `${kp.publicKey().slice(0, 6)}… funded, 10 test USDC from the DEX, signed in with SEP-10.`, ok: true, link: [`${EXPERT}/account/${kp.publicKey()}`, "account"] });
 
       // 2. reserve a seller's USDC
-      const { offers } = await fetch("/api/offers").then((r) => r.json()) as { offers: Offer[] };
+      const { offers, jurorStake = 10, pool = [] } = await fetch("/api/offers").then((r) => r.json()) as Offers;
       const fit = (n: number) => offers.find((o) => o.currency === "EUR" && o.gated && !o.paused && o.available >= n && n >= o.min && (!o.max || n <= o.max));
       const offer = fit(5);
       if (!offer) throw new Error("no EUR seller can fill 5 USDC right now");
@@ -57,14 +60,18 @@ export function JudgeTour() {
 
       // 4. the honest proof settles it
       const p = await post<{ hash: string }>("/api/prove-demo", { intentId: i.intentId });
-      add({ title: "Prove", text: "A signed record of the transfer (the demo rail; the PayPal rail is the real one) settles the order: the USDC goes to the wallet.", ok: true, link: [`${EXPERT}/tx/${p.hash}`, "settlement"] });
+      add({ title: "Prove", text: "A signed record of the transfer (the demo rail; the PayPal rail is the real one) settles the order. The anchor's relayer sent it, not the buyer: whoever submits a proof, the USDC can only go to the order's recipient, so a stolen or front-run proof pays the same buyer.", ok: true, link: [`${EXPERT}/tx/${p.hash}`, "settlement"] });
 
       // 5. a second order where the buyer says the proof fails: frozen for the panel
       const j = await post<{ intentId: number }>("/api/reserve", { token: jwt, offerId: (fit(2) ?? offer).id, amount: "2" });
       const d = await post<{ hash?: string }>("/api/dispute", { token: jwt, intentId: j.intentId });
       add({ title: "Dispute", text: `Order #${j.intentId} frozen: a staked 2-of-3 panel now decides, buyer or seller, nowhere else.`, ok: true, link: d.hash ? [`${EXPERT}/tx/${d.hash}`, "transaction"] : ["/disputes", "disputes"] });
 
-      // 6. cash out the way an API wallet does it (SEP-6): USDC to the anchor with a memo
+      // 6. who decides it: the staked pool. The tour does not join it: a new juror cannot leave
+      // for an hour (anti-sybil warm-up), so every run would leave an idle juror behind.
+      add({ title: "Juror", text: `${pool.length} staked jurors, ${jurorStake} USDC each, are drawn for disputes by stake. Anyone can join from Disputes; a juror is drawn only after a one-hour warm-up and cannot leave during it.`, ok: true, link: ["/disputes", "disputes"] });
+
+      // 7. cash out the way an API wallet does it (SEP-6): USDC to the anchor with a memo
       const auth = { authorization: `Bearer ${jwt}` };
       const w = await fetch("/sep6/withdraw?asset_code=USDC&funding_method=PIX&amount=5&dest=" + encodeURIComponent(`pix:judge-${Date.now()}@titian.demo`), { headers: auth }).then((r) => r.json());
       if (w.error) throw new Error(w.error);
@@ -80,6 +87,18 @@ export function JudgeTour() {
         s = (await fetch(`/sep6/transaction?id=${w.id}`, { headers: auth }).then((r) => r.json())).transaction;
       }
       add({ title: "Cash out (SEP-6)", text: `${s.status.replaceAll("_", " ")}: ${s.message}`, ok: s.status === "pending_external", link: s.more_info_url ? [s.more_info_url, "offer"] : undefined });
+
+      // 8. no local buyer at all: pay a PIX QR code straight from the wallet through Gaian
+      const g = await fetch("/api/gaian", { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ action: "order", country: "BR" }) }).then((r) => r.json());
+      if (g.error) {
+        add({ title: "Pay a PIX QR (Gaian)", text: `Not run: ${g.error}`, ok: undefined });
+      } else {
+        const gt = TransactionBuilder.fromXDR(g.xdr, PASSPHRASE);
+        gt.sign(kp);
+        const sent = await h.submitTransaction(gt);
+        const st = await post<{ statusLabel: string }>("/api/gaian", { action: "settle", orderId: g.orderId, hash: sent.hash });
+        add({ title: "Pay a PIX QR (Gaian)", text: `${g.usdc} USDC paid a ${g.fiat} ${g.fiatCurrency} PIX code through Gaian's sandbox (payout simulated): ${st.statusLabel}.`, ok: st.statusLabel === "completed", link: [`${EXPERT}/tx/${sent.hash}`, "payment"] });
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -89,11 +108,11 @@ export function JudgeTour() {
 
   return (
     <section className="panel">
-      <button type="button" className="btn light wide" disabled={busy} onClick={run}>{busy ? "Running on testnet…" : rows.length ? "Run it again" : "Run the whole tour"}</button>
+      <button type="button" className="btn light wide" disabled={busy} onClick={run}>{t(busy ? "Running on testnet…" : rows.length ? "Run it again" : "Run the whole tour")}</button>
       <ol className="checks mt" aria-live="polite">
         {rows.map((r, k) => (
           <li key={k} className={r.ok === false ? "no" : r.ok ? "yes" : undefined}>
-            <b>{r.title}</b> {r.text}{" "}
+            <b>{t(r.title)}</b> {r.text}{" "}
             {r.link && <a href={r.link[0]} target="_blank" rel="noreferrer">{r.link[1]}</a>}
           </li>
         ))}
