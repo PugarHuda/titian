@@ -347,6 +347,15 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
 | Classic path payments on the DEX | "Get testnet USDC" for sellers |
 | Stellar Wallets Kit (Freighter, xBull, Albedo, Lobstr, Hana, …) | sellers sign `create_offer`, `close_offer`, `seller_release`, `dispute`, `add_evidence`; jurors sign `join_panel`, `leave_panel` and `vote` |
 | SEP-31 receive, classic payments with hash memos, account data entries | `web/src/app/sep31`, `web/src/lib/sep31.ts` |
+| The anchor's SEP-1 `SIGNING_KEY` as an attestation key | `/api/attest?a=G…`: an account's seller and buyer record, signed, so another app can check it without reading Soroban |
+
+**Any anchor can gate an offer.** `gate` is just an address: a seller can name another SEP-10 anchor instead of
+Titian's, and that anchor co-signs (and rate-limits) the orders on it with its own KYC. The contract does not know or
+care which anchor it is, so Titian's escrow can sit behind several anchors at once without any change.
+
+**Oracle coverage, checked on 2026-12-20:** `/api/fair` returns a live Reflector rate for all eight corridors (EUR
+0.934, GBP 0.782, BRL 5.67, MXN 19.99, ARS 1623, CHF 0.868, CAD 1.443, THB 34.2 per USDC). IDR has no feed, which is
+why there is no IDR rail.
 
 ## Try it
 
@@ -531,13 +540,23 @@ Notes for the next team building on Soroban:
   for jurors and showing the deposit on offers that ask for one.
 - **Mediation before a panel**, as in Bisq: the two sides are first offered a split they can both sign, and jurors are
   drawn only if that fails.
-- **Reputation as a soulbound token**, so a seller's record (`seller_stats`) can be shown outside Titian.
-- **Passkey wallets and SEP-45** web auth for buyers who have no wallet.
+- **Reputation on-chain for other contracts.** `/api/attest` already gives a signed copy for apps; a contract that
+  wants it can read `reputation` and `buyer_stats` directly today. A soulbound token is only worth it once a second
+  protocol asks for one.
+- **Encrypted chat per order** (buyer and seller exchange X25519 keys derived from their wallets and post ciphertext
+  to the anchor). Not built: the sealed payee box already covers the one secret an order needs, and chat adds
+  moderation questions a hackathon should not answer in a hurry.
+- **Dutch-auction pricing and a Soroswap leg.** Offers float today (`premium_bps` over the oracle); a premium that
+  falls over time, and a post-settlement swap into XLM or another asset, both fit the hooks item above.
+- **Cross-chain cash-out** (Circle CCTP or Allbridge) for a buyer who wants the USDC on another chain. Not started:
+  it belongs after the post-settlement hook, as one hook.
+- **Passkey wallets and SEP-45** web auth for buyers who have no wallet. Not started: smart-wallet contracts
+  (passkey-kit) change how every order is signed, so this is a project of its own, not a patch.
 - **zk-email (DKIM) proofs** of bank notification emails, for banks that no attestor can log in to.
 - **A second, self-hosted attestor**, so rails can require 2-of-2 instead of trusting Reclaim alone.
 - **Post-settlement hooks**, as in zkp2p v2: a buyer names a contract to call with the USDC (swap, deposit, pay).
 - **Mainnet checklist:** an external audit; an admin key in a multisig or behind a timelock; a juror pool that the
-  team does not run; real Reflector feeds for every currency; and Redis made required (without it the anchor's rate
+  team does not run; mainnet Reflector feeds for every corridor; and Redis made required (without it the anchor's rate
   limits fall back to per-server memory).
 
 ## Repository
