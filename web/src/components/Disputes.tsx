@@ -17,11 +17,14 @@ export function Disputes() {
   const [panel, setPanel] = useState<{ arbiters: string[]; k: number; bondBps: number; pool: string[]; stake: number }>({ arbiters: [], k: 1, bondBps: 0, pool: [], stake: 0 });
   const [addr, setAddr] = useState("");
   const [busy, setBusy] = useState("");
+  // set on each load, not during render, so the page can prerender
+  const [now, setNow] = useState(0);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
 
   const load = async () => {
     const [d, o] = await Promise.all([fetch("/api/intents?disputed=1").then((r) => r.json()), fetch("/api/offers").then((r) => r.json())]);
     const orders: Order[] = d.intents ?? [];
+    setNow(Math.floor(Date.now() / 1000));
     setList(orders);
     setPanel({ arbiters: o.arbiters ?? [], k: o.arbiterK ?? 1, bondBps: o.bondBps ?? 0, pool: o.pool ?? [], stake: o.jurorStake ?? 0 });
     const ds = await Promise.all(orders.map((x) => fetch(`/api/evidence?intent=${x.intentId}`).then((r) => r.json())));
@@ -71,7 +74,6 @@ export function Disputes() {
     setBusy("");
   }
 
-  const now = Math.floor(Date.now() / 1000);
   const inPool = !!addr && panel.pool.includes(addr);
   const who = (o: Order, a: string) => (a === o.seller ? "Seller" : a === o.recipient || a === o.caller ? "Buyer" : short(a));
   return (
