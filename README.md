@@ -410,7 +410,7 @@ sends Gaian's test identity, and refuses to outside the sandbox, where the user 
 
 ## Fystack + Gaian: cash out to any QR code through the anchor's treasury (sponsored track)
 
-https://titian-six.vercel.app/cashout. Paste a PIX or VietQR code (or leave it empty for Gaian's sandbox code) and
+https://titian-six.vercel.app/cashout (75 s recording of one full run, no narration: https://youtu.be/2umRwpUBtz8). Paste a PIX or VietQR code (or leave it empty for Gaian's sandbox code) and
 pay it with USDC. No local buyer is needed, and the anchor never holds the user's USDC in a hot key:
 
 ```
