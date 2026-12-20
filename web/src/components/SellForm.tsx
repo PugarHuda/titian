@@ -6,6 +6,7 @@ import { EXPERT, HORIZON_URL, PASSPHRASE, RAILS, USDC_ISSUER } from "@/lib/confi
 import { walletClient } from "@/lib/ramp";
 import { connectWallet, signIn, signWith } from "@/lib/wallet";
 import { SellerEscrow } from "./SellerEscrow";
+import { useT } from "./Lang";
 import { ReceiptHash } from "./ReceiptHash";
 
 const CURRENCIES = ["EUR", "GBP", "BRL", "MXN", "ARS", "CHF", "CAD", "THB"];
@@ -22,6 +23,7 @@ const sign = async (xdr: string, address: string) =>
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: string; account: string; amount?: string; currency?: string } } = {}) {
+  const t = useT();
   const [addr, setAddr] = useState("");
   const [usdc, setUsdc] = useState<number | null>(null);
   const [mode, setMode] = useState<"sell" | "cashout">(w24 ? "cashout" : "sell");
@@ -246,9 +248,9 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
   if (!addr) {
     return (
       <div className="panel centered">
-        <h2>Connect your wallet</h2>
+        <h2>{t("Connect your wallet")}</h2>
         <p className="sub">Listing USDC needs a wallet that can sign on testnet: Freighter, xBull, Lobstr, Albedo, Hana and others work.</p>
-        <button className="btn light wide" onClick={connect}>Connect a wallet</button>
+        <button className="btn light wide" onClick={connect}>{t("Connect a wallet")}</button>
         {w24 && (
           <button type="button" className="btn ghost wide mt" onClick={() => { setSep7Mode(true); setAddr(w24.account); refresh(w24.account); }}>
             My wallet cannot sign here: give me a SEP-7 link
@@ -270,8 +272,8 @@ export function SellForm({ withdraw: w24 }: { withdraw?: { token: string; txid: 
         )}
         {!w24 && <p className="note"><a href="/withdraw">Or withdraw the way a wallet does (SEP-24) →</a></p>}
         <div className="mode" role="group" aria-label="What you want to do">
-          <button type="button" aria-pressed={mode === "sell"} onClick={() => setMode("sell")}>Sell to buyers</button>
-          <button type="button" aria-pressed={mode === "cashout"} onClick={() => setMode("cashout")}>Cash out to my bank</button>
+          <button type="button" aria-pressed={mode === "sell"} onClick={() => setMode("sell")}>{t("Sell to buyers")}</button>
+          <button type="button" aria-pressed={mode === "cashout"} onClick={() => setMode("cashout")}>{t("Cash out to my bank")}</button>
         </div>
         <p className="sub mt">
           {mode === "sell"

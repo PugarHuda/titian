@@ -6,8 +6,10 @@ import { useState } from "react";
 import { Asset, BASE_FEE, Horizon, Keypair, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "@/lib/config";
 import { signIn } from "@/lib/wallet";
+import { useT } from "./Lang";
 
 export function WithdrawDemo() {
+  const t = useT();
   const [step, setStep] = useState("");
   const [err, setErr] = useState("");
   async function go() {
@@ -44,12 +46,9 @@ export function WithdrawDemo() {
   }
   return (
     <div className="panel" style={{ maxWidth: 520 }}>
-      <h2>Try a withdrawal without a wallet</h2>
-      <p className="note">
-        This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with
-        SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.
-      </p>
-      <button type="button" className="btn light wide mt" disabled={!!step} onClick={go}>{step || "Try it with a test wallet"}</button>
+      <h2>{t("Try a withdrawal without a wallet")}</h2>
+      <p className="note">{t("This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.")}</p>
+      <button type="button" className="btn light wide mt" disabled={!!step} onClick={go}>{step || t("Try it with a test wallet")}</button>
       {err && <p className="err" role="alert">{err}</p>}
     </div>
   );

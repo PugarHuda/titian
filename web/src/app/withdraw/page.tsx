@@ -11,9 +11,9 @@ export default async function Withdraw({ searchParams }: { searchParams: Promise
     return (
       <div className="page">
         <div className="page-head">
-          <p className="kicker">Withdraw USDC (SEP-24)</p>
-          <h1>{token ? "This withdrawal link has expired" : "Cash out to your bank, from any wallet"}</h1>
-          <p className="lede">
+          <p className="kicker" data-i18n="">Withdraw USDC (SEP-24)</p>
+          <h1 data-i18n="">{token ? "This withdrawal link has expired" : "Cash out to your bank, from any wallet"}</h1>
+          <p className="lede" data-i18n={token ? "" : "withdrawLede"}>
             {token
               ? "Start the withdrawal again from your wallet to get a fresh link."
               : "A Stellar wallet that supports SEP-24 opens this page when you withdraw USDC through titian-six.vercel.app. Your USDC becomes a cash-out offer in the escrow; a local buyer pays your bank, proves it, and takes it. Nobody holds your USDC in between."}
@@ -26,8 +26,8 @@ export default async function Withdraw({ searchParams }: { searchParams: Promise
   return (
     <div className="page">
       <div className="page-head">
-        <p className="kicker">Withdraw USDC</p>
-        <h1>Cash out to your bank</h1>
+        <p className="kicker" data-i18n="">Withdraw USDC</p>
+        <h1 data-i18n="">Cash out to your bank</h1>
         <p className="lede">
           Your USDC becomes a cash-out offer in the escrow. A local buyer pays your account, proves the transfer, and
           takes the USDC; until then you can take it back. Your wallet shows the progress.

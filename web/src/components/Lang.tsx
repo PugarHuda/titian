@@ -29,6 +29,19 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Track it": "Lacak", "See the settlement on Stellar Expert": "Lihat settlement di Stellar Expert",
     "Show the signed transfer record": "Tampilkan bukti transfer bertanda tangan", "Buy more": "Beli lagi",
     "Best seller": "Penjual terbaik", "Reflector oracle, time-weighted": "Oracle Reflector, rata-rata waktu",
+    // landing card, /buy, /withdraw, /sell
+    "Open the app": "Buka aplikasi",
+    "Pick a seller; their USDC is locked for you for one hour.": "Pilih penjual; USDC-nya dikunci untukmu selama satu jam.",
+    "Send the amount from your bank or PayPal to the details shown.": "Kirim jumlahnya dari bank atau PayPal ke rekening yang ditampilkan.",
+    "A zkTLS proof of the transfer goes to the contract, which releases the USDC.": "Bukti zkTLS transfernya masuk ke kontrak, lalu kontrak melepas USDC-nya.",
+    "Testnet. A test wallet is made for you in one click, with 0 XLM needed.": "Testnet. Wallet uji dibuat untukmu dalam satu klik, tanpa perlu XLM.",
+    "Pay a seller, prove it, get USDC": "Bayar penjual, buktikan, dapat USDC",
+    "Withdraw USDC (SEP-24)": "Tarik USDC (SEP-24)", "Withdraw USDC": "Tarik USDC",
+    "Cash out to your bank, from any wallet": "Cairkan ke rekening bankmu, dari wallet apa pun", "Cash out to your bank": "Cairkan ke rekening bankmu",
+    withdrawLede: "Wallet Stellar yang mendukung SEP-24 membuka halaman ini saat kamu menarik USDC lewat titian-six.vercel.app. USDC-mu menjadi penawaran pencairan di escrow; pembeli lokal membayar ke rekeningmu, membuktikannya, lalu mengambil USDC itu. Tidak ada yang memegang USDC-mu di tengah jalan.",
+    "Try a withdrawal without a wallet": "Coba penarikan tanpa wallet", "Try it with a test wallet": "Coba dengan wallet uji",
+    "This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.": "Halaman ini berperan sebagai wallet: membuat akun testnet berisi dana, membeli 20 USDC uji di DEX, masuk dengan SEP-10, lalu memulai penarikan SEP-24 sebesar 10 USDC dan membuka halaman yang biasa dibuka wallet.",
+    "Sell to buyers": "Jual ke pembeli", "Cash out to my bank": "Cairkan ke rekeningku", "Connect your wallet": "Hubungkan wallet-mu",
   },
   pt: {
     "Sell or cash out": "Vender ou sacar", "Use from a wallet": "Usar de uma carteira", Disputes: "Disputas", Receipts: "Recibos",
@@ -49,6 +62,18 @@ const DICT: Record<Exclude<Lang, "en">, Record<string, string>> = {
     "Track it": "Acompanhar", "See the settlement on Stellar Expert": "Ver a liquidação no Stellar Expert",
     "Show the signed transfer record": "Mostrar o registro assinado", "Buy more": "Comprar mais",
     "Best seller": "Melhor vendedor", "Reflector oracle, time-weighted": "Oráculo Reflector, ponderado no tempo",
+    "Open the app": "Abrir o app",
+    "Pick a seller; their USDC is locked for you for one hour.": "Escolha um vendedor; o USDC dele fica travado para você por uma hora.",
+    "Send the amount from your bank or PayPal to the details shown.": "Envie o valor do seu banco ou PayPal para os dados mostrados.",
+    "A zkTLS proof of the transfer goes to the contract, which releases the USDC.": "Uma prova zkTLS da transferência vai para o contrato, que libera o USDC.",
+    "Testnet. A test wallet is made for you in one click, with 0 XLM needed.": "Testnet. Uma carteira de teste é criada com um clique, sem precisar de XLM.",
+    "Pay a seller, prove it, get USDC": "Pague um vendedor, prove, receba USDC",
+    "Withdraw USDC (SEP-24)": "Sacar USDC (SEP-24)", "Withdraw USDC": "Sacar USDC",
+    "Cash out to your bank, from any wallet": "Saque para sua conta, de qualquer carteira", "Cash out to your bank": "Saque para sua conta",
+    withdrawLede: "Uma carteira Stellar com SEP-24 abre esta página quando você saca USDC por titian-six.vercel.app. Seu USDC vira uma oferta de saque no escrow; um comprador local paga na sua conta, prova e leva o USDC. Ninguém guarda seu USDC no meio do caminho.",
+    "Try a withdrawal without a wallet": "Teste um saque sem carteira", "Try it with a test wallet": "Testar com uma carteira de teste",
+    "This page plays the wallet: it makes a funded testnet account, buys 20 test USDC on the DEX, signs in with SEP-10 and starts a SEP-24 withdrawal of 10 USDC, then opens the same page a wallet would open.": "Esta página faz o papel da carteira: cria uma conta de testnet com fundos, compra 20 USDC de teste na DEX, entra com SEP-10, inicia um saque SEP-24 de 10 USDC e abre a mesma página que uma carteira abriria.",
+    "Sell to buyers": "Vender para compradores", "Cash out to my bank": "Sacar para minha conta", "Connect your wallet": "Conecte sua carteira",
   },
 };
 
@@ -82,7 +107,7 @@ export function LangSwitch() {
     document.documentElement.lang = lang === "pt" ? "pt-BR" : lang;
     document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
       el.dataset.en ??= el.textContent ?? "";
-      const key = el.dataset.i18n === "lede" ? "lede" : el.dataset.en;
+      const key = el.dataset.i18n || el.dataset.en; // a named key for long text, else the English text itself
       el.textContent = lang === "en" ? el.dataset.en : DICT[lang][key] ?? el.dataset.en;
     });
   }, [lang, path]);
