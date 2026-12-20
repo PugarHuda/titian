@@ -5,7 +5,7 @@
 //   GET  ?memo=tq-…    -> that cash-out, with its refill's live Fystack status
 //   GET  ?account=G…   -> that account's last cash-outs
 import { verifySession } from "@/lib/anchor";
-import { SANDBOX_QR } from "@/lib/gaian";
+import { MARKETS, marketOf } from "@/lib/gaian";
 import { fail, ipOf, json, limited } from "@/lib/http";
 import { cashoutStatus, cashoutsOf, quoteCashout, settleCashout, treasuryReady } from "@/lib/treasury";
 
@@ -33,10 +33,10 @@ export async function POST(req: Request) {
     const s = verifySession(req);
     if (!s) return fail("sign in with SEP-10 first", 401);
     if (await limited(`cashout:${ipOf(req)}`, 6, 3600)) return fail("six cash-outs an hour from one address", 429);
-    const country = b.country === "VN" ? "VN" : "BR";
-    const qr = typeof b.qr === "string" && b.qr.length < 600 ? b.qr : country === "VN" ? SANDBOX_QR.VND : SANDBOX_QR.BRL;
-    const amount = Number(b.amount ?? (country === "VN" ? 50000 : 25));
-    if (!(amount > 0) || amount > (country === "VN" ? 2_500_000 : 500)) return fail("amount out of range");
+    const country = marketOf(b.country), m = MARKETS[country];
+    const qr = typeof b.qr === "string" && b.qr.length < 600 ? b.qr : m.sample;
+    const amount = Number(b.amount ?? m.amount);
+    if (!(amount > 0) || amount > m.max) return fail("amount out of range");
     return json(await quoteCashout(s.sub, qr, amount, country));
   } catch (e) {
     return fail((e as Error).message, 502);

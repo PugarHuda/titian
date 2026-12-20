@@ -14,6 +14,7 @@ export const GET = () =>
           // paid by the anchor through Gaian, out of its Fystack treasury
           QR_BR: { fields: { dest: { description: "a PIX QR code (copy-and-paste text)" }, dest_extra: { description: "the amount in BRL", optional: true } } },
           QR_VN: { fields: { dest: { description: "a VietQR code (text)" }, dest_extra: { description: "the amount in VND", optional: true } } },
+          QR_ID: { fields: { dest: { description: "a QRIS code (text)" }, dest_extra: { description: "the amount in IDR", optional: true } } },
         },
       },
     },

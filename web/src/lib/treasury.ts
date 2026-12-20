@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { anchorKeypair } from "./anchor.ts";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config.ts";
 import { fy, fystackReady, withdraw, withdrawal } from "./fystack.ts";
-import { call, gaianReady, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
+import { type Market, call, gaianReady, orderQr, parseQr, settleQr, userFor, waitApproved } from "./gaian.ts";
 import { kv } from "./http.ts";
 import { submitFresh } from "./ramp.ts";
 import POLICY from "./fystack-policy.json" with { type: "json" };
@@ -273,7 +273,7 @@ export async function policyCheck() {
 
 // SEP-6 withdraw to a QR code (funding_method QR_BR / QR_VN): the wallet gets the treasury as
 // account_id and the tq- memo; polling /sep6/transaction settles it once the payment is on-chain.
-export const QR_METHODS: Record<string, "BR" | "VN"> = { QR_BR: "BR", QR_VN: "VN" };
+export const QR_METHODS: Record<string, Market> = { QR_BR: "BR", QR_VN: "VN", QR_ID: "ID" };
 const s6 = (id: string) => `titian:s6qr:${id}`;
 export const bindQrWithdrawal = async (id: string, memo: string) => kv([["SET", s6(id), memo, "EX", String(30 * 86400)]]);
 export const qrMemoOf = async (id: string) => { const m = (await kv([["GET", s6(id)]]))?.[0]; return typeof m === "string" ? m : null; };

@@ -2,6 +2,7 @@ import { newTxId, verifySession } from "@/lib/anchor";
 import { fail, ipOf, json, kv, limited } from "@/lib/http";
 import { bindClassicWithdrawal } from "@/lib/sep31";
 import { METHODS, cors, methodOf } from "@/lib/sep6";
+import { MARKETS } from "@/lib/gaian";
 import { QR_METHODS, bindQrWithdrawal, quoteCashout, treasuryReady } from "@/lib/treasury";
 
 export async function GET(req: Request) {
@@ -12,13 +13,13 @@ export async function GET(req: Request) {
   if (q.get("account") && q.get("account") !== auth.sub) return fail("account does not match SEP-10 token");
   const qrCountry = QR_METHODS[methodOf(q)];
   if (qrCountry) {
-    // to a PIX / VietQR code: the USDC goes to the Fystack treasury, the anchor pays the QR through Gaian
+    // to a PIX / VietQR / QRIS code: the USDC goes to the Fystack treasury, the anchor pays the QR through Gaian
     if (!treasuryReady()) return fail("QR withdrawals are not configured on this deployment", 503);
     const dest = q.get("dest");
     if (!dest) return json({ type: "non_interactive_customer_info_needed", fields: ["dest"] }, 403);
     if (await limited(`cashout:${ipOf(req)}`, 6, 3600)) return fail("six cash-outs an hour from one address", 429);
-    const fiat = Number(q.get("dest_extra") ?? (qrCountry === "VN" ? 50000 : 25));
-    if (!(fiat > 0)) return fail("dest_extra is the amount in the QR's currency");
+    const fiat = Number(q.get("dest_extra") ?? MARKETS[qrCountry].amount);
+    if (!(fiat > 0) || fiat > MARKETS[qrCountry].max) return fail("dest_extra is the amount in the QR's currency, within the market's limit");
     try {
       const c = await quoteCashout(auth.sub, dest, fiat, qrCountry);
       const id = newTxId(auth.sub, "withdrawal");

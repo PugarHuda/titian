@@ -12,7 +12,18 @@ export const gaianReady = () => Boolean(process.env.GAIAN_KEY && process.env.GAI
 export const SANDBOX_QR = {
   BRL: "00020126380014br.gov.bcb.pix0116test@example.com520400005303986540525.005802BR5913FULANO DE TAL6009SAO PAULO62070503***6304EC18",
   VND: "00020101021238600010A00000072701300006970407011697040000000000180208QRIBFTTA53037045802VN63047A5B",
+  // not a Gaian sandbox code: a well-formed static QRIS (EMVCo, CRC checked) for a made-up warung
+  IDR: "00020101021126660014ID.CO.QRIS.WWW01189360001400000000010215ID10200000000010303UMI51440014ID.CO.QRIS.WWW0215ID10200000000010303UMI5204581253033605802ID5913WARUNG TITIAN6007JAKARTA61051011063043733",
 };
+
+/** The QR markets Titian cashes out to (Gaian's own list has more: developer.gaian.network/v2/supported-countries). */
+export const MARKETS = {
+  BR: { currency: "BRL", scheme: "PIX", sample: SANDBOX_QR.BRL, amount: 25, max: 500 },
+  VN: { currency: "VND", scheme: "VietQR", sample: SANDBOX_QR.VND, amount: 50_000, max: 2_500_000 },
+  ID: { currency: "IDR", scheme: "QRIS", sample: SANDBOX_QR.IDR, amount: 25_000, max: 2_000_000 },
+} as const;
+export type Market = keyof typeof MARKETS;
+export const marketOf = (c: unknown): Market => (typeof c === "string" && c in MARKETS ? (c as Market) : "BR");
 
 /** Signed call: HMAC-SHA256(secret, key + METHOD + path + query + body + timestamp), base64url
  *  with its padding kept; the body is compact JSON with top-level keys sorted. */
@@ -57,11 +68,11 @@ export async function userFor(account: string, country: string): Promise<string>
   return userId;
 }
 
-type Market = { status: string; rejectReason?: string };
+type MarketStatus = { status: string; rejectReason?: string };
 export async function waitApproved(userId: string, country: string) {
   for (let n = 0; n < 15; n++) {
     // { markets: { BR: { status }, VN: …, … } }: keyed by country
-    const { markets } = await call<{ markets: Record<string, Market> }>("GET", `/api/v2/users/${userId}/markets`);
+    const { markets } = await call<{ markets: Record<string, MarketStatus> }>("GET", `/api/v2/users/${userId}/markets`);
     const m = markets?.[country];
     if (m?.status === "APPROVED") return;
     if (m?.status === "REJECTED") throw new Error(`Gaian rejected ${country} for this user: ${m.rejectReason ?? "no reason given"}`);

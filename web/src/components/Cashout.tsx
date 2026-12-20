@@ -15,11 +15,13 @@ type Refill = { id?: string; status: string; auto_approved?: boolean; error?: st
 type Done = { memo: string; status: string; via?: string; payment?: string; orderId?: string; usdc?: string; fiat?: string; fiatCurrency?: string; deposit: { status: string }; gaian?: { statusLabel: string }; refill?: Refill; refunded?: string; refund?: string; reason?: string };
 type Treasury = { reserves: { payload: string; signer: string; signature: string }; address: string; custody: string; balances: { asset: string; balance: string; onHold: string }[]; policies: { name: string; status: string; rules?: string[] }[]; recent: { direction: string; amount: string; asset: string; status: string; hash: string; at: string }[]; gaianRates: Record<string, { fiat: string; rate: number }> };
 
-const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND" } as const;
+const SAMPLE = { BR: "PIX sandbox code, 25 BRL", VN: "VietQR sandbox code, 50 000 VND", ID: "sample QRIS code, 25 000 IDR" } as const;
+const CURRENCY = { BR: "BRL", VN: "VND", ID: "IDR" } as const;
+type Country = keyof typeof SAMPLE;
 
 export function Cashout() {
   const t = useT();
-  const [country, setCountry] = useState<"BR" | "VN">("BR");
+  const [country, setCountry] = useState<Country>("BR");
   const [qr, setQr] = useState("");
   const [amount, setAmount] = useState("");
   const [step, setStep] = useState("");
@@ -130,9 +132,10 @@ export function Cashout() {
         <h2>{t("Pay a QR code with USDC")}</h2>
         <div className="field">
           <label htmlFor="co-country">{t("Country")}</label>
-          <select id="co-country" value={country} onChange={(e) => setCountry(e.target.value as "BR" | "VN")}>
+          <select id="co-country" value={country} onChange={(e) => setCountry(e.target.value as Country)}>
             <option value="BR">Brazil · PIX</option>
             <option value="VN">Vietnam · VietQR</option>
+            <option value="ID">Indonesia · QRIS</option>
           </select>
         </div>
         <div className="field">
@@ -141,7 +144,7 @@ export function Cashout() {
           <button type="button" className="btn light" disabled={!!step} onClick={scan}>{t("Scan with the camera")}</button>
         </div>
         <div className="field">
-          <label htmlFor="co-amt">{t("Amount in {c} (empty: the sample amount)", { c: country === "BR" ? "BRL" : "VND" })}</label>
+          <label htmlFor="co-amt">{t("Amount in {c} (empty: the sample amount)", { c: CURRENCY[country] })}</label>
           <input id="co-amt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} />
         </div>
         <label className="mt" style={{ display: "flex", gap: 8, alignItems: "center" }}>

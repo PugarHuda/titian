@@ -30,7 +30,7 @@ const post = async (body: unknown) => {
   return r;
 };
 const QR = "00020126380014br.gov.bcb.pix0116test@example.com520400005303986540525.005802BR5913FULANO DE TAL6009SAO PAULO62070503***6304EC18";
-const q = await post({ action: "quote", country: "BR" });
+const q = await post({ action: "quote", country: process.env.COUNTRY ?? "BR" }); // COUNTRY=VN or ID for VietQR or QRIS
 console.log("quote:", q.usdc, "USDC for", q.fiat, q.fiatCurrency, "| beneficiary:", JSON.stringify(q.beneficiary).slice(0, 160));
 const pay = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
   .addOperation(Operation.payment({ destination: q.to, asset: USDC, amount: q.usdc }))
