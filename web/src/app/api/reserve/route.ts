@@ -37,7 +37,16 @@ export async function POST(req: Request) {
   // account with no completed purchase yet (limit still the base) gets fewer tries; the contract
   // adds strikes for orders left to expire (three in a day: a day off).
   // ponytail: a refundable buyer deposit closes this for good; it needs a contract change (README roadmap)
-  const fresh = limit <= BigInt((await c.config()).result.base_limit);
+  const base = BigInt((await c.config()).result.base_limit);
+  const fresh = limit <= base;
+  // The contract raises a buyer's limit with every settled order, on any rail, and a demo-rail
+  // proof costs nothing. So on a real rail (PayPal can be clawed back) the anchor, which co-signs
+  // every order here, holds the buyer to the base limit: free demo fills buy no credit there.
+  // ponytail: per-rail fill counts in the contract would lift this; a contract change (v1.5)
+  const offer = await c.offer({ offer_id: BigInt(Number(b.offerId) || 0) }).then((r) => r.result).catch(() => null);
+  if (offer && String(offer.provider) !== "demo" && amount > base) {
+    return fail(`on the ${String(offer.provider)} rail an account can buy up to ${Number(base) / 1e7} USDC an order until real-rail history counts on its own`);
+  }
   if (fresh && ((await limited(`new-acct:${recipient}`, 2, 3600)) || (await limited(`new-ip:${ipOf(req)}`, 8, 3600)))) {
     return fail("new accounts can open two orders an hour: finish or cancel the one you have, or wait a little", 429);
   }

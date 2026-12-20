@@ -4,7 +4,7 @@
 //   POST { action: "settle", memo, hash? } -> deposit, Gaian payment and treasury refill (or refund);
 //        without hash the anchor looks for the memo on the ledger (a phone wallet paid a SEP-7 QR): 202 until it lands
 //   GET  ?memo=tq-…    -> that cash-out, with its refill's live Fystack status
-//   GET  ?account=G…   -> that account's last cash-outs
+//   GET  ?account=G…   -> that account's last cash-outs (its own SEP-10 session only)
 import { verifySession } from "@/lib/anchor";
 import { MARKETS, marketOf } from "@/lib/gaian";
 import { fail, ipOf, json } from "@/lib/http";
@@ -19,7 +19,11 @@ export async function GET(req: Request) {
     const s = await cashoutStatus(memo);
     return s ? json(s) : fail("no settled cash-out with that memo", 404);
   }
-  if (account && /^G[A-Z2-7]{55}$/.test(account)) return json({ cashouts: await cashoutsOf(account) });
+  if (account && /^G[A-Z2-7]{55}$/.test(account)) {
+    // amounts, Gaian order ids and Fystack ids are the account holder's business
+    if (verifySession(req)?.sub !== account) return fail("sign in with SEP-10 as that account", 401);
+    return json({ cashouts: await cashoutsOf(account) });
+  }
   return fail("pass memo=tq-… or account=G…");
 }
 

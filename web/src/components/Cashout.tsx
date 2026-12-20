@@ -146,7 +146,7 @@ export function Cashout() {
       setDeposit(sent.hash);
       setStep(t("The anchor is paying the QR through Gaian…"));
       setDone(await call<Done>({ action: "settle", memo: q.memo, hash: sent.hash }));
-      fetch(`/api/cashout?account=${account}`).then((r) => r.json()).then((j) => j.cashouts && setHistory(j.cashouts)).catch(() => {});
+      fetch(`/api/cashout?account=${account}`, { headers: { authorization: `Bearer ${jwt}` } }).then((r) => r.json()).then((j) => j.cashouts && setHistory(j.cashouts)).catch(() => {});
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {

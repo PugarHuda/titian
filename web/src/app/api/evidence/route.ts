@@ -6,8 +6,9 @@ import { readClient } from "@/lib/ramp";
 import { addEvidence, contractError, intentView } from "@/lib/relay";
 
 export async function GET(req: Request) {
-  const id = BigInt(new URL(req.url).searchParams.get("intent") ?? "-1");
-  if (id < 0n) return fail("pass intent=N");
+  const q = new URL(req.url).searchParams.get("intent") ?? "";
+  if (!/^\d{1,12}$/.test(q)) return fail("pass intent=N");
+  const id = BigInt(q);
   const c = await readClient();
   const [ev, v, p, r] = await Promise.all([c.evidence({ intent_id: id }), c.votes({ intent_id: id }), c.panel({ intent_id: id }), c.ruling({ intent_id: id })]);
   const ruling = r.result as { to_buyer: boolean; at: bigint; appellant?: string | null; appeal_bond: bigint } | undefined | null;

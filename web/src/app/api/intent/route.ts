@@ -1,4 +1,5 @@
 import { fail, json } from "@/lib/http";
+import { readClient } from "@/lib/ramp";
 import { intentView, publicIntent } from "@/lib/relay";
 
 
@@ -9,7 +10,11 @@ export async function GET(req: Request) {
   try {
     return json(publicIntent(await intentView(id)));
   } catch (e) {
-    if (/Contract, #1\)/.test(String((e as Error).message))) return json({ settled: true });
+    if (/Contract, #1\)/.test(String((e as Error).message))) {
+      // removed by the contract once fulfilled or cancelled; an id it never issued is not "settled"
+      const orders = Number((await (await readClient()).totals()).result.orders);
+      return id < orders ? json({ settled: true }) : fail("no such order", 404);
+    }
     return fail(String((e as Error).message).slice(0, 200), 500);
   }
 }

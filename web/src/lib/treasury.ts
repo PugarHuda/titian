@@ -318,9 +318,17 @@ export const qrMemoOf = async (id: string) => { const m = (await kv([["GET", s6(
 
 /** The treasury payment carrying `memo`, if one has arrived (Horizon, newest 100 payments). */
 export async function depositWithMemo(memo: string): Promise<string | null> {
-  const r = await fetch(`${HORIZON_URL}/accounts/${await treasuryAddress()}/payments?order=desc&limit=100&join=transactions`, { cache: "no-store" });
-  const j = (await r.json()) as { _embedded?: { records: { transaction_hash: string; transaction?: { memo?: string } }[] } };
-  return j._embedded?.records.find((x) => x.transaction?.memo === memo)?.transaction_hash ?? null;
+  const raw = (await kv([["GET", key(memo)]]))?.[0];
+  if (typeof raw !== "string") return null;
+  const p = JSON.parse(raw) as Pending;
+  const to = await treasuryAddress();
+  const r = await fetch(`${HORIZON_URL}/accounts/${to}/payments?order=desc&limit=100&join=transactions`, { cache: "no-store" });
+  type Rec = { transaction_hash: string; from?: string; to?: string; asset_code?: string; asset_issuer?: string; amount?: string; transaction?: { memo?: string; successful?: boolean } };
+  const j = (await r.json()) as { _embedded?: { records: Rec[] } };
+  // only the quote's own account paying enough USDC counts: a stranger's dust with the same memo
+  // must not hide the real payment
+  return j._embedded?.records.find((x) => x.transaction?.memo === memo && x.transaction?.successful !== false && x.from === p.account && x.to === to
+    && x.asset_code === "USDC" && x.asset_issuer === USDC_ISSUER && Number(x.amount) >= Number(p.usdc))?.transaction_hash ?? null;
 }
 
 /** The SEP-6 record of a QR withdrawal; settles it (in the background) once the USDC is in. */

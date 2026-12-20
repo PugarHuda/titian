@@ -11,7 +11,9 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   try {
     if (b.action === "settle") {
-      if (typeof b.orderId !== "string" || !/^[0-9a-f]{64}$/.test(String(b.hash))) return fail("orderId and a transaction hash are required");
+      if (typeof b.orderId !== "string" || !/^[\w-]{6,80}$/.test(b.orderId) || !/^[0-9a-f]{64}$/.test(String(b.hash))) return fail("orderId and a transaction hash are required");
+      // Gaian checks the hash against its own order; this only keeps strangers from spending the anchor's API quota
+      if (await limited(`gaian-settle:${ipOf(req)}`, 30, 3600)) return fail("too many settle calls from one address this hour", 429);
       return json(await settleQr(b.orderId, String(b.hash)));
     }
     const s = verifySession(req);

@@ -64,10 +64,14 @@ async function paid(id: string, amount: string): Promise<boolean> {
   const h = new Horizon.Server(HORIZON_URL);
   const me = anchorKeypair().publicKey();
   const memo = memoOf(id).toString("base64");
-  const txs = await h.transactions().forAccount(me).order("desc").limit(200).call();
-  for (const t of txs.records.filter((t) => t.memo_type === "hash" && t.memo === memo)) {
-    const ops = await t.operations();
-    if (ops.records.some((o) => o.type === "payment" && o.to === me && o.asset_code === "USDC" && o.asset_issuer === USDC_ISSUER && Number(o.amount) >= Number(amount))) return true;
+  // the anchor's payments only (its many contract calls would push a payment out of a short window),
+  // newest first, up to 1000 back: a sender who pays late is still found and listed or refunded
+  let page = await h.payments().forAccount(me).order("desc").limit(200).join("transactions").call();
+  for (let n = 0; n < 5 && page.records.length; n++, page = await page.next()) {
+    for (const o of page.records as unknown as { type: string; to?: string; asset_code?: string; asset_issuer?: string; amount?: string; transaction_attr?: { memo_type?: string; memo?: string } }[]) {
+      const t = o.transaction_attr;
+      if (o.type === "payment" && t?.memo_type === "hash" && t.memo === memo && o.to === me && o.asset_code === "USDC" && o.asset_issuer === USDC_ISSUER && Number(o.amount) >= Number(amount)) return true;
+    }
   }
   return false;
 }
