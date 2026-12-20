@@ -158,7 +158,7 @@ export function Cashout() {
           {done?.via && done.via !== "USDC" && <li className="yes"><b>{t("Paid with")}</b> {done.via}</li>}
           {done?.gaian && done.payment && <li className={done.gaian.statusLabel === "completed" ? "yes" : "no"}><b>{t("Paid out (Gaian)")}</b> {done.usdc ?? ""} USDC, {done.gaian.statusLabel} · Fystack: {done.deposit.status} <a href={`${EXPERT}/tx/${done.payment}`} target="_blank" rel="noreferrer">{t("payment")}</a></li>}
           {done?.refund && <li className="yes"><b>{t("Refunded")}</b> {done.refunded} USDC · {done.reason} <a href={`${EXPERT}/tx/${done.refund}`} target="_blank" rel="noreferrer">{t("refund")}</a></li>}
-          {done?.refill && <li className={done.refill.error ? "no" : "yes"}><b>{t("Treasury refill (Fystack policy)")}</b> {done.refill.error ?? `${done.refill.auto_approved ? t("approved by policy") + " · " : ""}${done.refill.status.replaceAll("_", " ").toLowerCase()}`}{done.refill.last_event?.hash && <> <a href={`${EXPERT}/tx/${done.refill.last_event.hash}`} target="_blank" rel="noreferrer">tx</a></>}</li>}
+          {done?.refill && <li className={done.refill.error ? "no" : "yes"}><b>{t("Treasury refill (Fystack policy)")}</b> {done.refill.error ?? `${done.refill.auto_approved ? t("approved by policy") + " · " : ""}${(done.refill.auto_approved && done.refill.status === "PENDING_APPROVAL" ? "QUEUED" : done.refill.status).replaceAll("_", " ").toLowerCase()}`}{done.refill.last_event?.hash && <> <a href={`${EXPERT}/tx/${done.refill.last_event.hash}`} target="_blank" rel="noreferrer">tx</a></>}</li>}
         </ol>
         {history.length > 1 && (
           <>

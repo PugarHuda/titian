@@ -14,7 +14,22 @@ export const fystackReady = () => Boolean(process.env.FYSTACK_KEY && process.env
 export const canonicalFy = (method: string, path: string, ts: string, body: string) => `method=${method}&path=${path}&timestamp=${ts}&body=${body}`;
 export const signFy = (pem: string, msg: string) => edSign(null, Buffer.from(msg), createPrivateKey(pem)).toString("base64");
 
+// The signature covers method, path, timestamp (seconds) and body, not the query string, and
+// Fystack refuses a signature it has seen. Two requests to one path in the same second (two
+// transaction searches for different hashes, from two requests at once) sign alike, so the
+// second is refused: send it again in the next second, with a new timestamp.
 export async function fy<T>(method: "GET" | "POST" | "PUT" | "DELETE", route: string, data?: unknown, idem?: string): Promise<T> {
+  for (let n = 0; ; n++) {
+    try {
+      return await fyOnce<T>(method, route, data, idem);
+    } catch (e) {
+      if (n >= 3 || !/signature already used/i.test((e as Error).message)) throw e;
+      await new Promise((r) => setTimeout(r, 1000 - (Date.now() % 1000) + Math.random() * 400));
+    }
+  }
+}
+
+async function fyOnce<T>(method: "GET" | "POST" | "PUT" | "DELETE", route: string, data?: unknown, idem?: string): Promise<T> {
   const url = new URL(BASE + route);
   const body = data === undefined ? "" : JSON.stringify(data);
   const ts = Math.floor(Date.now() / 1000).toString();
