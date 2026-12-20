@@ -1,4 +1,5 @@
 import { SellForm } from "@/components/SellForm";
+import { Vault } from "@/components/Vault";
 
 export default function Sell() {
   return (
@@ -12,6 +13,7 @@ export default function Sell() {
         </p>
       </div>
       <SellForm />
+      <Vault />
     </div>
   );
 }
