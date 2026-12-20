@@ -11,12 +11,12 @@ permissions:
   attestations: write
 jobs:
   ramp:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@main
+    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # pinned: it can write releases
     with:
       release_name: ${{ github.ref_name }}
       release_description: "Titian ramp contract, built and attested by GitHub Actions"
       home_domain: "titian-six.vercel.app"
-      relative_path: '["contracts/ramp"]'
+      relative_path: "contracts/ramp"
       package: "titian-ramp"
     secrets:
       release_token: ${{ secrets.GITHUB_TOKEN }}

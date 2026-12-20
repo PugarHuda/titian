@@ -38,7 +38,8 @@ async function pingSeller(offerId: number, intentId: number) {
   await fetch(`https://ntfy.sh/${ntfyTopic(v.seller)}`, {
     method: "POST",
     headers: { Title: `Titian order #${intentId}`, Tags: "moneybag", Click: `${process.env.NEXT_PUBLIC_SITE_URL ?? "https://titian-six.vercel.app"}/sell` },
-    body: `Expect ${v.fiatDue} ${v.currency} for ${Number(v.amount) / 1e7} USDC (offer #${offerId})`,
+    // a public topic: anyone could post to it, so the alert only points at /sell, where the order is read from the chain
+    body: `Expect ${v.fiatDue} ${v.currency} for ${Number(v.amount) / 1e7} USDC (offer #${offerId}). Check it on /sell before acting.`,
     signal: AbortSignal.timeout(3000),
   });
 }
