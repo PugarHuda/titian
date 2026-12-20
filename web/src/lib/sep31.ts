@@ -11,7 +11,7 @@ import { anchorKeypair } from "./anchor";
 import { kv } from "./http";
 import { HORIZON_URL, PASSPHRASE, USDC_ISSUER } from "./config";
 import { keyClient, readClient } from "./ramp";
-import { sealPayee } from "./seal";
+import { openBox, sealPayee } from "./seal";
 import { secretFor } from "./secrets";
 
 /** Payout corridors: any currency the Reflector forex feed prices. */
@@ -97,20 +97,46 @@ async function list(id: string, p: Payload): Promise<number | null> {
   const entry = (acct.data_attr as Record<string, string>)[dataKey(id)];
   if (entry) {
     const v = Buffer.from(entry, "base64").toString("utf8");
-    return v === "pending" ? null : Number(v);
+    return v === "pending" ? recover(id, p) : Number(v);
   }
   if (!(await paid(id, p.amount))) return null;
   // Claim the payment before listing it. The claim is built on the sequence number just
   // loaded, so if two server instances race, only one transaction can land: the other fails
   // with a bad sequence and lists nothing. A failed listing leaves the claim at "pending",
-  // which never lists twice; ponytail: such a payment is reconciled by hand.
+  // which never lists twice by itself: recover() below finishes it.
   try {
     await setEntry(h, acct, dataKey(id), "pending");
   } catch {
     return null;
   }
+  return createPayout(id, p);
+}
+
+/** A claim stuck at "pending": the listing failed or its result was never recorded. The payout
+ * offer carries this transaction's key in its sealed box, so look for it first; list it only if
+ * it is not there, under a short Redis lock so two servers cannot both list it. */
+async function recover(id: string, p: Payload): Promise<number | null> {
+  const kp = anchorKeypair();
+  const c = await readClient();
+  const n = Number((await c.offer_count()).result);
+  for (let i = n - 1; i >= Math.max(0, n - 200); i--) {
+    const o = (await c.offer({ offer_id: BigInt(i) })).result as { seller: string; payee_box: Buffer };
+    if (o.seller === kp.publicKey() && openBox(o.payee_box)?.ref === dataKey(id)) {
+      const h = new Horizon.Server(HORIZON_URL);
+      await setEntry(h, await h.loadAccount(kp.publicKey()), dataKey(id), String(i)).catch(() => {});
+      return i;
+    }
+  }
+  const lock = await kv([["SET", `titian:s31lock:${dataKey(id)}`, "1", "NX", "EX", "300"]]);
+  if (lock?.[0] !== "OK") return null; // no Redis, or another server is on it
+  return createPayout(id, p).catch(() => null);
+}
+
+async function createPayout(id: string, p: Payload): Promise<number> {
+  const kp = anchorKeypair();
+  const h = new Horizon.Server(HORIZON_URL);
   const r = openReceiver(p.receiver)!;
-  const { hash, box } = sealPayee(r.account);
+  const { hash, box } = sealPayee(r.account, dataKey(id));
   const c = await keyClient(kp.secret());
   const amount = BigInt(Math.round(Number(p.amount) * 1e7));
   const sent = await (
