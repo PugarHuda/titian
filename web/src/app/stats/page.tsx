@@ -22,6 +22,7 @@ export default async function Stats() {
         <div className="stat"><b>{w.settled ? `${Math.round((w.byProof / w.settled) * 100)}%` : "–"}</b><span>released by a bank proof, no human involved</span></div>
         <div className="stat"><b>{w.disputes}</b><span>disputes; {w.byPanel} decided by the panel, {f(w.slashed)} USDC of bonds slashed; {w.byClaim} released after an unanswered &quot;I paid&quot;</span></div>
         <div className="stat"><b>{w.remittances}</b><span>remittances turned into cash-out offers</span></div>
+        <div className="stat"><b>{s.withdrawals.count}</b><span>SEP-24 withdrawals listed as cash-out offers (all time), {f(s.withdrawals.sold)} USDC paid out to bank accounts</span></div>
         <div className="stat"><b>{s.live.offers}</b><span>offers taking orders, from {s.live.sellers} sellers</span></div>
         <div className="stat"><b>{s.live.jurors}</b><span>staked jurors in the dispute pool</span></div>
       </div>
@@ -30,6 +31,10 @@ export default async function Stats() {
         Reclaim&apos;s public attestor (the PayPal rail&apos;s signer, 0x2448…9072):{" "}
         <b className={s.attestor.up ? "okmsg" : "err"}>{s.attestor.up ? `reachable, ${s.attestor.ms} ms` : "not reachable right now"}</b>.
         If it is down, proofs wait and orders expire back to the seller; no USDC moves without a valid signature.
+      </p>
+      <p className="note">
+        Wallet compatibility: SDF&apos;s anchor test suite (<code>@stellar/anchor-tests</code>) passes on SEP-1, 10, 12, 24 (deposit
+        and withdraw), 31 and 38. Re-run it with <code>docs/anchor-tests.json</code> from the repository.
       </p>
       <p className="note">
         Since this contract was deployed: {s.allTime.settled} of {s.allTime.orders} orders settled, {f(s.allTime.volume)} USDC released,

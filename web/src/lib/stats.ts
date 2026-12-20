@@ -5,6 +5,7 @@ import { CONTRACT_ID, PASSPHRASE, RPC_URL, USDC_ISSUER } from "./config";
 import { contractEvents } from "./events";
 import { readClient } from "./ramp";
 import { openIntents } from "./relay";
+import { openBox } from "./seal";
 
 const n = (x: unknown) => Number(x) / 1e7;
 const median = (xs: number[]) => {
@@ -62,6 +63,11 @@ export async function stats() {
       slashed: events.filter((e) => e.kind === "bond_slashed").reduce((a, e) => a + n(e.v.amount), 0),
       remittances: events.filter((e) => e.kind === "offer_created" && done.some((d) => d.tx === e.tx)).length,
     },
+    // SEP-24 withdrawals: cash-out offers whose sealed payee box carries a withdrawal id
+    withdrawals: (() => {
+      const w = offers.filter((o) => openBox(o.payee_box)?.ref?.endsWith("-w"));
+      return { count: w.length, sold: w.reduce((a, o) => a + n(o.sold), 0) };
+    })(),
     live: { offers: offers.filter((o) => !o.closed && o.available > 0n).length, sellers: new Set(offers.filter((o) => !o.closed).map((o) => o.seller)).size, jurors: pool.length },
     reserves: { ...escrow, owed, held, ok: Math.abs(held - owed) < 1e-7 },
   };
