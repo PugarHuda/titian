@@ -36,6 +36,8 @@ export async function reserve(recipient: string, offerId: number, amount: bigint
 export async function intentView(intentId: number) {
   const c = await readClient();
   const i = (await c.intent({ intent_id: BigInt(intentId) })).result;
+  // the SDK hands back an Err value, not a throw, when the contract panics (no such intent)
+  if (i === undefined || (i as { isErr?: () => boolean }).isErr?.()) throw new Error("HostError: Error(Contract, #1)");
   const [o, until, window] = await Promise.all([
     c.offer({ offer_id: i.offer_id }).then((r) => r.result),
     c.claimed_until({ intent_id: BigInt(intentId) }).then((r) => r.result),

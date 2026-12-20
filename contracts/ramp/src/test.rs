@@ -29,8 +29,9 @@ impl MockOracle {
         match asset {
             Asset::Other(s) if s == symbol_short!("EUR") => {
                 let mut v = Vec::new(&env);
+                let now = env.ledger().timestamp();
                 for k in 0..records.min(4) {
-                    v.push_back(PriceData { price: 108_000_000_000_000, timestamp: k as u64 });
+                    v.push_back(PriceData { price: 108_000_000_000_000, timestamp: now - 300 * k as u64 });
                 }
                 Some(v)
             }
@@ -232,6 +233,24 @@ fn rejects_bad_claims() {
     assert_eq!(fulfill_err(&t, i, &context(i, "9.30", "seller-wise-42", "GBP", "1", ms)), Error::WrongCurrency as u32);
     assert_eq!(fulfill_err(&t, i, &context(i + 1, "9.30", "seller-wise-42", "EUR", "1", ms)), Error::WrongIntent as u32);
     assert_eq!(fulfill_err(&t, i, &context(i, "9.30", "seller-wise-42", "EUR", "1", ms - 3_600_000)), Error::PaymentBeforeIntent as u32);
+}
+
+#[test]
+fn nested_lookalike_fields_cannot_shadow_the_real_ones() {
+    // the claimant adds an object to the context that sorts before the real fields and
+    // carries a large amount, a fresh payment id and the real provider hash: an attestor
+    // signs whatever context it is given, so only the parser stands between this and a drain
+    let t = setup();
+    let o = offer(&t);
+    let i = t.ramp.signal_intent(&t.buyer, &t.buyer, &o, &(10 * USDC_UNIT), &None, &None);
+    let ms = t.env.ledger().timestamp() * 1000;
+    let evil = format!(
+        r#"{{"a":{{"contextMessage":"{i}","paymentId":"fresh","providerHash":"{PHASH}","targetAmount":"99999","targetCurrency":"EUR","targetRecipientId":"seller-wise-42","timestamp":"{ms}"}},"contextAddress":"0x0","contextMessage":"{i}","extractedParameters":{{"a":{{"targetAmount":"99999"}},"paymentId":"1","targetAmount":"0.01","targetCurrency":"EUR","targetRecipientId":"seller-wise-42","timestamp":"{ms}"}},"providerHash":"{PHASH}"}}"#
+    );
+    assert_eq!(fulfill_err(&t, i, &evil), Error::AmountTooLow as u32);
+    // with the look-alikes only, nothing is found at all
+    let only = format!(r#"{{"a":{{"contextMessage":"{i}","providerHash":"{PHASH}","targetAmount":"99999"}},"contextAddress":"0x0"}}"#);
+    assert_eq!(fulfill_err(&t, i, &only), Error::MissingField as u32);
 }
 
 #[test]
@@ -954,6 +973,21 @@ fn verifies_real_reclaim_attestor_signature() {
 #[test]
 fn verifies_a_fresh_proof_from_the_live_attestor() {
     check_real_proof(include_str!("real_attestor_2026.json"), "\"contextMessage\":\"7\"", "\"contextMessage\":\"8\"");
+}
+
+#[test]
+fn verifies_a_real_paypal_sandbox_payment_proof() {
+    // a 1.00 USD PayPal sandbox payment, proven through Reclaim's public attestor by
+    // web/scripts/paypal.ts with the order id in the context (here a dummy, 999999)
+    let json = include_str!("real_paypal_2026.json");
+    check_real_proof(json, "\"amount\":\"1\"", "\"amount\":\"9\"");
+    let j: serde_json::Value = serde_json::from_str(json).unwrap();
+    let ctx = j["context"].as_str().unwrap().as_bytes();
+    assert_eq!(crate::proof::json_str(ctx, b"contextMessage"), Some(&b"999999"[..]));
+    assert_eq!(crate::proof::json_param(ctx, b"payee"), Some(&b"sb-3r5va54676617@business.example.com"[..]));
+    assert_eq!(crate::proof::json_param(ctx, b"paymentId"), Some(&b"38P50749DH370642R"[..]));
+    let at = crate::proof::json_param(ctx, b"paidAt").unwrap();
+    assert_eq!(crate::proof::parse_iso8601(at), Some(1_797_747_914));
 }
 
 

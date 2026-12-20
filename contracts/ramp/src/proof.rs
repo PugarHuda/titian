@@ -43,35 +43,131 @@ pub fn hex32(b: &[u8; 32], out: &mut [u8; 66]) {
     }
 }
 
-/// Finds `needle` in `hay`, returns the index right after it.
-pub fn find_after(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > hay.len() {
-        return None;
+/// Index just past the JSON value that starts at `i` (canonical JSON: no whitespace).
+fn value_end(j: &[u8], mut i: usize) -> Option<usize> {
+    match *j.get(i)? {
+        b'"' => {
+            i += 1;
+            loop {
+                match *j.get(i)? {
+                    b'\\' => i += 2,
+                    b'"' => return Some(i + 1),
+                    _ => i += 1,
+                }
+            }
+        }
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            loop {
+                match *j.get(i)? {
+                    b'"' => {
+                        i = value_end(j, i)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        _ => {
+            while i < j.len() && !matches!(j[i], b',' | b'}' | b']') {
+                i += 1;
+            }
+            Some(i)
+        }
     }
-    (0..=hay.len() - needle.len())
-        .find(|&i| &hay[i..i + needle.len()] == needle)
-        .map(|i| i + needle.len())
 }
 
-/// Value of a JSON string field `"key":"value"` in canonical (no-whitespace) JSON.
-/// Returns the first match. Reclaim canonicalizes context with sorted keys and no spaces.
+/// Raw value of `key` among the direct members of the JSON object `obj`, never a nested
+/// one: a claimant who puts `{"x":{"targetAmount":"999"}}` into the context cannot shadow
+/// the real field. A key that appears twice is refused.
+pub fn json_member<'a>(obj: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    if *obj.first()? != b'{' {
+        return None;
+    }
+    let mut found = None;
+    let mut i = 1;
+    if *obj.get(i)? == b'}' {
+        return None;
+    }
+    loop {
+        if *obj.get(i)? != b'"' {
+            return None;
+        }
+        let ke = value_end(obj, i)?;
+        if *obj.get(ke)? != b':' {
+            return None;
+        }
+        let ve = value_end(obj, ke + 1)?;
+        if &obj[i + 1..ke - 1] == key {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(&obj[ke + 1..ve]);
+        }
+        match *obj.get(ve)? {
+            b',' => i = ve + 1,
+            b'}' => return found,
+            _ => return None,
+        }
+    }
+}
+
+/// The contents of a JSON string value; None if it is not a string or has escapes.
+fn as_str(v: &[u8]) -> Option<&[u8]> {
+    if v.len() < 2 || v[0] != b'"' || v[v.len() - 1] != b'"' {
+        return None;
+    }
+    let s = &v[1..v.len() - 1];
+    // an escaped value would need unescaping to compare: refuse it rather than misread it
+    if s.contains(&b'\\') { None } else { Some(s) }
+}
+
+/// A top-level string field of the claim context, such as `contextMessage`.
 pub fn json_str<'a>(json: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    // build `"key":"` on the stack
-    let mut pat = [0u8; 70];
-    if key.len() + 4 > pat.len() {
+    as_str(json_member(json, key)?)
+}
+
+/// A string the provider extracted: `context.extractedParameters.<key>`, and only there.
+pub fn json_param<'a>(json: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    as_str(json_member(json_member(json, b"extractedParameters")?, key)?)
+}
+
+/// Seconds since 1970 for `YYYY-MM-DDTHH:MM:SS[.fff]Z` (UTC only).
+pub fn parse_iso8601(s: &[u8]) -> Option<u64> {
+    if s.len() < 20 || *s.last()? != b'Z' || s[4] != b'-' || s[7] != b'-' || s[10] != b'T' || s[13] != b':' || s[16] != b':' {
         return None;
     }
-    pat[0] = b'"';
-    pat[1..1 + key.len()].copy_from_slice(key);
-    pat[1 + key.len()..4 + key.len()].copy_from_slice(b"\":\"");
-    let start = find_after(json, &pat[..4 + key.len()])?;
-    let len = json[start..].iter().position(|&c| c == b'"')?;
-    let v = &json[start..start + len];
-    // an escaped value would be cut at its first \" : refuse it rather than misread it
-    if v.contains(&b'\\') {
+    let n = |a: usize, b: usize| -> Option<i64> {
+        let mut v = 0i64;
+        for &c in &s[a..b] {
+            if !c.is_ascii_digit() {
+                return None;
+            }
+            v = v * 10 + (c - b'0') as i64;
+        }
+        Some(v)
+    };
+    let (y, m, d, hh, mm, ss) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
         return None;
     }
-    Some(v)
+    // days from civil (Howard Hinnant)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
 }
 
 /// Parses a decimal like "12", "12.5", "1,234.50" into units of 10^-decimals.
@@ -168,10 +264,31 @@ mod tests {
     #[test]
     fn json_fields() {
         let j = br#"{"contextMessage":"7","extractedParameters":{"amount":"10.00","recipient":"abc"},"providerHash":"0x12"}"#;
-        assert_eq!(json_str(j, b"amount"), Some(&b"10.00"[..]));
-        assert_eq!(json_str(j, b"recipient"), Some(&b"abc"[..]));
+        assert_eq!(json_param(j, b"amount"), Some(&b"10.00"[..]));
+        assert_eq!(json_param(j, b"recipient"), Some(&b"abc"[..]));
         assert_eq!(json_str(j, b"contextMessage"), Some(&b"7"[..]));
+        assert_eq!(json_str(j, b"amount"), None);
+        assert_eq!(json_param(j, b"contextMessage"), None);
         assert_eq!(json_str(j, b"missing"), None);
+        // a nested look-alike sorted before the real fields cannot shadow them
+        let evil = br#"{"a":{"amount":"999","contextMessage":"9","providerHash":"0xff"},"contextMessage":"7","extractedParameters":{"a":{"amount":"999"},"amount":"10.00"},"providerHash":"0x12"}"#;
+        assert_eq!(json_param(evil, b"amount"), Some(&b"10.00"[..]));
+        assert_eq!(json_str(evil, b"contextMessage"), Some(&b"7"[..]));
+        assert_eq!(json_str(evil, b"providerHash"), Some(&b"0x12"[..]));
+        // strings holding braces and quotes do not confuse the walk
+        let tricky = br#"{"a":"}{\"","contextMessage":"7"}"#;
+        assert_eq!(json_str(tricky, b"contextMessage"), Some(&b"7"[..]));
+        // duplicate keys are refused
+        assert_eq!(json_str(br#"{"k":"1","k":"2"}"#, b"k"), None);
+    }
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(parse_iso8601(b"1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso8601(b"2026-12-20T06:25:14.000Z"), Some(1_797_747_914));
+        assert_eq!(parse_iso8601(b"2024-02-29T12:00:00Z"), Some(1_709_208_000));
+        assert_eq!(parse_iso8601(b"2026-12-20T06:25:14+07:00"), None);
+        assert_eq!(parse_iso8601(b"2026-13-20T06:25:14Z"), None);
     }
 
     #[test]

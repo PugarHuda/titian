@@ -23,6 +23,7 @@ code = "USDC"
 issuer = "${USDC_ISSUER}"
 status = "test"
 is_asset_anchored = false
+anchor_asset_type = "fiat"
 desc = "Circle testnet USDC, bought peer-to-peer with local bank transfers"
 `;
   return new Response(toml, { headers: { "Content-Type": "text/plain", "Access-Control-Allow-Origin": "*" } });

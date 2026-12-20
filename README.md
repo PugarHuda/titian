@@ -11,7 +11,7 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 
 - Demo video (3:36): https://youtu.be/qOTkGhxQ0Sg
 - Live app: https://titian-six.vercel.app (Stellar testnet)
-- Escrow contract: [`CDV7KJIMZMBFO6SMEV7DU4GQD34DGNMZQD2Q7FXFXMWQGBMJEFAS76MX`](https://stellar.expert/explorer/testnet/contract/CDV7KJIMZMBFO6SMEV7DU4GQD34DGNMZQD2Q7FXFXMWQGBMJEFAS76MX)
+- Escrow contract: [`CBCGNFGHEX35OHLOBLJRLCBAOAV36YNQYYKJ4X5QUEHTQY3NSOVBCYSS`](https://stellar.expert/explorer/testnet/contract/CBCGNFGHEX35OHLOBLJRLCBAOAV36YNQYYKJ4X5QUEHTQY3NSOVBCYSS)
 - Anchor home domain for wallets: `titian-six.vercel.app`
 
 ![Buy page](docs/buy.png)
@@ -23,8 +23,13 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
 3. **Send … and prove it**: the USDC arrives, and the page links the settlement transaction and the signed record.
 4. Back on the card, **Large order? Lock it in a Trustless Work escrow**: open one, then **prove it and release**.
 5. `/stats` checks live that the contract holds every USDC it owes; `/disputes` shows the jury.
-6. `cargo test` in `contracts/ramp` (38 tests) verifies two real Reclaim proofs, one of them made on 2026-12-20
-   against Reclaim's public attestor.
+6. `cargo test` in `contracts/ramp` (41 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
+   against Reclaim's public attestor, and one of those is a PayPal payment.
+7. **A real rail, end to end:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #0 was paid with a real
+   2.00 USD sandbox payment (`4TM81495GT504034U`). Reclaim's public attestor proved it, and the contract checked the
+   proof and released the USDC in tx
+   [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d).
+   The signed claim is in [`docs/paypal-proof-0.json`](docs/paypal-proof-0.json).
 
 ## The problem
 
@@ -215,7 +220,18 @@ this way and holds 0 XLM.
 ### A stateless anchor (SEP-1, 10, 12, 24, 31, 38)
 
 The anchor server (`web/src/app/{.well-known,auth,kyc,sep24,sep31,sep38}`) implements SEP-1, SEP-10, SEP-12, SEP-24,
-SEP-31 and SEP-38 without any database:
+SEP-31 and SEP-38 without any database. The one exception is SEP-24 history: `/sep24/transactions` lists ids from a
+short per-account list in Redis, and the status of each comes from the contract.
+
+The SDF anchor test suite (`npx @stellar/anchor-tests --home-domain https://titian-six.vercel.app --seps 1 10 24`)
+passes every SEP-1, SEP-10 and SEP-24 deposit test. The only failures are the nine withdraw tests, because Titian is
+deposit-only by design (see below). Getting there took four fixes:
+- SEP-10 accepts non-master signers up to the account's medium threshold.
+- The TOML gained `anchor_asset_type`.
+- Transactions carry `to`.
+- `/sep24/transactions` returns history.
+
+The anchor works without a database in these ways:
 
 - SEP-24 transaction ids are HMAC-tagged, so the server can check them without storing them.
 - Each deposit's status (`pending_user_transfer_start` → `completed` / `expired`) is written to the escrow contract
@@ -289,7 +305,22 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
   key that the app server holds. That key signs claims in exactly the format Reclaim attestors use (via the Reclaim
   js-sdk's own `createSignDataForClaim`), so the contract runs the same verification path. The contract trusts this
   key **only** for the `demo` rail, so it can never sign for a real payment rail.
-- **Real rails (Wise, Revolut, …) are wired but not enabled.** `/api/reclaim/start` opens a Reclaim Builder
+- **Real: the PayPal (sandbox) rail.** The payments are real PayPal transactions in PayPal's sandbox, which uses test
+  money and no KYC. The attestor is Reclaim's public one (`0x2448…9072`), and the contract verifies its signature and
+  every field of the claim.
+  - The provider recipe is in [`web/scripts/paypal.ts`](web/scripts/paypal.ts), and its hash is pinned with
+    `set_provider`. The recipe reads the payment page `sandbox.paypal.com` shows the payer.
+  - The claim states the transaction id, the payee's email, the amount, the currency and the time. The recipe also
+    requires `"status":"COMPLETED"` and `"moneyFlowDirection":"DEBIT"`, so a payment the buyer *received* does not
+    count.
+  - `node web/scripts/paypal.ts prove <order> <transaction id>` reads the buyer's session cookies from their own Chrome
+    over the DevTools protocol, never printing or storing them. It runs the claim through the attestor with the order
+    id as `contextMessage`, then calls `fulfill`.
+  - It is a script rather than a button because Reclaim's hosted verification flow sets its own context for builder
+    providers.
+  - Real PayPal works the same way with `www.paypal.com` in the recipe. Chargebacks are the seller's risk there, as
+    on every P2P market.
+- **Wise and Revolut are wired but not enabled.** `/api/reclaim/start` opens a Reclaim Builder
   verification session, with the intent id as `contextMessage`. Builder posts the signed result to
   `/api/reclaim/callback`, which reads the intent from each proof and submits the proof to `fulfill`. The deployment
   has a Builder org key and a registered callback. Two things are still missing:
@@ -331,6 +362,28 @@ SEP-10, opened the SEP-24 deposit, and showed the transfer as `completed` with t
     Atom feed otherwise.
 - **Languages.** English by default. Navigation, the landing page and the buy flow switch to Bahasa Indonesia or
   Portuguese (Brazil).
+
+## Security review
+
+We ran an independent review of the contract before the deadline. Every finding below is fixed and covered by a test,
+and the contract was redeployed:
+
+- **Critical: nested look-alike fields.** The claim parser took the first `"key":"` it found anywhere in the context.
+  An attestor signs whatever context the claimant hands it, so a claimant could add
+  `{"a":{"targetAmount":"99999",…}}` ahead of the real fields and settle any order with a 0.01 payment.
+  - The parser now walks the JSON. `contextMessage` and `providerHash` are read only at the top level, and payment
+    fields only inside `extractedParameters`. Duplicate keys are refused.
+  - Test: `nested_lookalike_fields_cannot_shadow_the_real_ones`.
+- **Medium: one transfer, two rail versions.** The nullifier was keyed by provider hash, so registering a new version
+  of a rail let one transfer settle again. It is now keyed by the payee.
+- **Medium: stale oracle.** A stalled Reflector feed kept pricing orders. Prices older than 3 days are now refused
+  (forex feeds pause over weekends).
+- **Medium: strangers spending a buyer's record.** Anyone could open orders in another buyer's name, earning that
+  buyer strikes or borrowing their limit. The recipient now signs too, unless the offer's gate (the anchor, after
+  SEP-10) opens the order.
+- **High, partly addressed: jury capture.** Sock-puppet jurors could rule for each other's fake orders and ratchet up
+  buyer limits. A panel ruling no longer counts toward a buyer's limit. Outstaking honest jurors is still possible,
+  so the testnet pool is called out as team-run above, and an appeal window is the next step.
 
 ## Things we learned the hard way
 

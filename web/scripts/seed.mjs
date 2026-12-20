@@ -52,6 +52,26 @@ await (
 ).signAndSend();
 console.log("demo rail registered");
 
+// PayPal (sandbox): real payments, proven by Reclaim's public attestor (scripts/paypal.ts).
+// The hash pins the recipe; `node scripts/paypal.ts hash` recomputes it.
+await (
+  await admin.set_provider({
+    name: "paypal",
+    spec: {
+      provider_hash: b("0x0428106820d0845e778d89ed4f767952fec371f3a49b2897f2882b29aecddeea"),
+      attestors: [hex("0x244897572368eadf65bfbc5aec98d8e5443a9072")],
+      amount_key: b("amount"),
+      recipient_key: b("payee"),
+      payment_id_key: b("paymentId"),
+      currency_key: b("currency"),
+      time_key: b("paidAt"),
+      fiat_decimals: 2,
+      threshold: 1,
+    },
+  })
+).signAndSend();
+console.log("paypal rail registered (Reclaim attestor 0x2448…9072)");
+
 // dispute panel: 2 of 3 (admin + two arbiter keys), 5% seller bond, 0.25% fee
 const pk = (s) => Keypair.fromSecret(s).publicKey();
 await (
@@ -83,6 +103,8 @@ if (!(await horizon.loadAccount(adminPub)).balances.some((x) => x.asset_code ===
 const sellers = [
   { secret: env.SELLER_EUR_SECRET, currency: "EUR", payee: "DE89-3704-0044-0532-0130-00", premium: 1.01, float: 100 },
   { secret: env.SELLER_BRL_SECRET, currency: "BRL", payee: "pix:loja-da-ana@titian.demo", premium: 1.015, float: null },
+  // paid in PayPal sandbox dollars to the sandbox business account, at 1.00 USD per USDC
+  { secret: env.SELLER_EUR_SECRET, currency: "USD", payee: "sb-3r5va54676617@business.example.com", premium: 1, float: null, provider: "paypal", amount: 50 },
 ];
 // re-runnable: a seller who already has an offer in that currency on this contract is skipped
 const reader = await client(env.ADMIN_SECRET);
@@ -96,18 +118,20 @@ for (const s of sellers) {
   }
   const acct = await horizon.loadAccount(pub);
   const held = acct.balances.find((x) => x.asset_code === "USDC");
-  // 280 for sale + the 5% bond + 10 to stake as a juror; top up from the DEX when short
-  if (!held || Number(held.balance) < 310) {
+  // for sale + the 5% bond + 10 to stake as a juror; top up from the DEX when short
+  const amount = s.amount ?? 280;
+  const need = Math.ceil(amount * 1.05 + 20);
+  if (!held || Number(held.balance) < need) {
     await classic(s.secret, [
       ...(held ? [] : [Operation.changeTrust({ asset: USDC })]),
-      Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "3000", destination: pub, destAsset: USDC, destAmount: String(Math.ceil(320 - Number(held?.balance ?? 0))) }),
+      Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: "3000", destination: pub, destAsset: USDC, destAmount: String(Math.ceil(need + 10 - Number(held?.balance ?? 0))) }),
     ]);
   }
   const c = await client(s.secret);
   const fair = (await c.fair_price({ currency: s.currency })).result;
   const price = BigInt(Math.round(Number(fair) * s.premium));
   const { hash, box } = sealPayee(s.payee);
-  const tx = await c.create_offer({ seller: pub, amount: 280n * 10_000_000n, currency: s.currency, price_e7: price, provider: "demo", payee_hash: hash, payee_box: box,
+  const tx = await c.create_offer({ seller: pub, amount: BigInt(amount) * 10_000_000n, currency: s.currency, price_e7: price, provider: s.provider ?? "demo", payee_hash: hash, payee_box: box,
     // orders of 1 to 200 USDC, screened by the anchor (it co-signs every intent)
     terms: { min_order: 10_000_000n, max_order: 200n * 10_000_000n, gate: pk(env.ANCHOR_SECRET), premium_bps: s.float } });
   const sent = await tx.signAndSend();

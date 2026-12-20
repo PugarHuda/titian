@@ -3,7 +3,7 @@
 // sha256(id). Anyone can audit every deposit this anchor ever handled on-chain.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Keypair, WebAuth } from "@stellar/stellar-sdk";
-import { PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
+import { HORIZON_URL, PASSPHRASE, fmtFiat, fmtUsdc } from "./config.ts";
 import { readClient } from "./ramp.ts";
 import { secretFor } from "./secrets.ts";
 
@@ -45,11 +45,21 @@ export function challenge(account: string, homeDomain: string): string {
   return WebAuth.buildChallengeTx(anchorKeypair(), account, homeDomain, 300, PASSPHRASE, homeDomain);
 }
 
-/** Verifies a signed challenge; returns the authenticated account. Master-key signature required. */
-export function verifyChallenge(xdr: string, homeDomain: string): string {
+/** Verifies a signed challenge; returns the authenticated account. An account that exists
+ *  must be signed for with its signers up to the medium threshold (SEP-10); one that does not
+ *  exist yet, with its master key. */
+export async function verifyChallenge(xdr: string, homeDomain: string): Promise<string> {
   const server = anchorKeypair().publicKey();
   const { clientAccountID } = WebAuth.readChallengeTx(xdr, server, PASSPHRASE, homeDomain, homeDomain);
-  WebAuth.verifyChallengeTxSigners(xdr, server, PASSPHRASE, [clientAccountID], homeDomain, homeDomain);
+  const r = await fetch(`${HORIZON_URL}/accounts/${clientAccountID}`, { cache: "no-store" });
+  if (r.status === 404) {
+    WebAuth.verifyChallengeTxSigners(xdr, server, PASSPHRASE, [clientAccountID], homeDomain, homeDomain);
+  } else if (r.ok) {
+    const a = (await r.json()) as { signers: { key: string; weight: number; type: string }[]; thresholds: { med_threshold: number } };
+    WebAuth.verifyChallengeTxThreshold(xdr, server, PASSPHRASE, a.thresholds.med_threshold, a.signers, homeDomain, homeDomain);
+  } else {
+    throw new Error(`could not load the account from Horizon (${r.status})`);
+  }
   return clientAccountID;
 }
 
@@ -71,7 +81,7 @@ export const txRef = (id: string) => createHash("sha256").update(id).digest();
 const startedAt = (id: string) => new Date(parseInt(id.split("-")[0], 36)).toISOString();
 
 /** SEP-24 transaction object, built from the on-chain status. */
-export async function sep24Transaction(id: string, origin: string) {
+export async function sep24Transaction(id: string, origin: string, to = "") {
   const c = await readClient();
   const st = (await c.sep24_status({ caller: anchorKeypair().publicKey(), sep24_ref: txRef(id) })).result as
     | { intent_id: bigint; state: { tag?: string } | number; amount: bigint; fiat_due: bigint; fee: bigint; disputed: boolean; updated: bigint }
@@ -79,6 +89,7 @@ export async function sep24Transaction(id: string, origin: string) {
   const base = {
     id,
     kind: "deposit",
+    to,
     started_at: startedAt(id),
     more_info_url: `${origin}/tx/${id}`,
   };

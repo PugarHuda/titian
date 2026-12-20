@@ -33,6 +33,18 @@ export async function body(req: Request): Promise<Record<string, string>> {
   return Object.fromEntries([...f.entries()].map(([k, v]) => [k, String(v)]));
 }
 
+/** Runs Redis commands on Upstash when it is connected; null without it or on failure. */
+export async function kv(cmds: string[][]): Promise<unknown[] | null> {
+  const url = process.env.KV_REST_API_URL, token = process.env.KV_REST_API_TOKEN;
+  if (!url || !token) return null;
+  try {
+    const r = await fetch(`${url}/pipeline`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(cmds), cache: "no-store" });
+    return ((await r.json()) as { result: unknown }[]).map((x) => x.result);
+  } catch {
+    return null;
+  }
+}
+
 const hits = new Map<string, number[]>();
 /** True when `key` made `max` calls in the last `windowSec`. The anchor gates offers on-chain
  *  (every intent needs its co-signature), so this is where buyer spam actually stops.

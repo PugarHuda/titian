@@ -494,6 +494,17 @@ export function BuyFlow({
                   </p>
                   {step === 1 && session && <TamperPanel intentId={intent.intentId} token={session} />}
                 </>
+              ) : (intent.provider ?? offer?.provider) === "paypal" ? (
+                <div className="note">
+                  <p>
+                    Send <b>{intent.fiatDue} USD</b> from your PayPal sandbox account (Goods and services) to the address above, then prove
+                    it with Reclaim&apos;s public attestor from a browser that is logged in to sandbox.paypal.com:
+                  </p>
+                  <code>node web/scripts/paypal.ts prove {String(intent.intentId)} &lt;PayPal transaction id&gt;</code>
+                  <button type="button" className="btn light wide mt" disabled={!!busy} onClick={() => { setBusy("prove"); watchUntilSettled(intent.intentId); }}>
+                    {busy === "prove" ? t("Waiting for your Reclaim proof…") : "I've run it: wait for the contract"}
+                  </button>
+                </div>
               ) : (
                 <button className="btn light wide" disabled={!!busy} onClick={proveReclaim}>
                   {busy === "prove" ? t("Waiting for your Reclaim proof…") : t("I've paid: prove it with Reclaim")}

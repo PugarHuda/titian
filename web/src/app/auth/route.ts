@@ -11,7 +11,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const { transaction } = await body(req);
-    const account = verifyChallenge(transaction, hostOf(req));
+    const account = await verifyChallenge(transaction, hostOf(req));
     return json({ token: signJwt({ sub: account }, 3600, `${originOf(req)}/auth`) });
   } catch (e) {
     return fail(`invalid challenge: ${(e as Error).message}`);

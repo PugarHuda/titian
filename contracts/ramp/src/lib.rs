@@ -530,15 +530,24 @@ fn copy<'a>(env: &Env, b: &Bytes, buf: &'a mut [u8; proof::MAX_FIELD]) -> &'a [u
     &buf[..n]
 }
 
-fn field<'a>(env: &Env, ctx: &'a [u8], key: &Bytes) -> &'a [u8] {
+/// A top-level context field (`providerHash`, `contextMessage`).
+fn field<'a>(env: &Env, ctx: &'a [u8], key: &[u8]) -> &'a [u8] {
+    proof::json_str(ctx, key).unwrap_or_else(|| panic_with_error!(env, Error::MissingField))
+}
+
+/// A value the provider extracted from the bank's response (`extractedParameters.<key>`).
+fn param<'a>(env: &Env, ctx: &'a [u8], key: &Bytes) -> &'a [u8] {
     let mut k = [0u8; 64];
     let n = key.len() as usize;
     if n > k.len() {
         panic_with_error!(env, Error::FieldTooLarge);
     }
     key.copy_into_slice(&mut k[..n]);
-    proof::json_str(ctx, &k[..n]).unwrap_or_else(|| panic_with_error!(env, Error::MissingField))
+    proof::json_param(ctx, &k[..n]).unwrap_or_else(|| panic_with_error!(env, Error::MissingField))
 }
+
+/// Oldest the newest oracle record may be. Forex feeds pause over the weekend.
+const ORACLE_MAX_AGE: u64 = 3 * 86_400;
 
 /// Records averaged into the reference price (Reflector forex updates every 5 minutes).
 const TWAP_RECORDS: u32 = 5;
@@ -547,17 +556,23 @@ const TWAP_RECORDS: u32 = 5;
 /// Time-weighted average of the last few records (newest first): each price counts for as
 /// long as it was the current one, so one bad update cannot move the band.
 fn fair_price_e7(env: &Env, c: &Config, currency: &Symbol) -> i128 {
+    // Reflector quotes in USD, so it has no USD feed: a USD offer is priced against 1.00
+    if *currency == soroban_sdk::symbol_short!("USD") {
+        return PRICE_SCALE;
+    }
     let o = ReflectorClient::new(env, &c.oracle);
+    let now = env.ledger().timestamp();
     let asset = Asset::Other(currency.clone());
-    let (mut sum_w, mut sum_pw) = (0i128, 0i128);
+    let (mut sum_w, mut sum_pw, mut newest) = (0i128, 0i128, 0u64);
     if let Some(ps) = o.prices(&asset, &TWAP_RECORDS) {
-        let mut until = env.ledger().timestamp();
+        let mut until = now;
         for p in ps.iter().take(TWAP_RECORDS as usize) {
             if p.price > 0 {
                 let w = until.saturating_sub(p.timestamp).max(1) as i128;
                 sum_w += w;
                 sum_pw += p.price * w;
                 until = p.timestamp.min(until);
+                newest = newest.max(p.timestamp);
             }
         }
     }
@@ -565,6 +580,12 @@ fn fair_price_e7(env: &Env, c: &Config, currency: &Symbol) -> i128 {
         let p = o.lastprice(&asset).unwrap_or_else(|| panic_with_error!(env, Error::NoOraclePrice));
         sum_w = 1;
         sum_pw = p.price;
+        newest = p.timestamp;
+    }
+    // a feed that stopped updating must not keep pricing orders (forex pauses at weekends,
+    // hence the long allowance)
+    if now > newest + ORACLE_MAX_AGE {
+        panic_with_error!(env, Error::NoOraclePrice);
     }
     if sum_pw <= 0 {
         panic_with_error!(env, Error::NoOraclePrice);
@@ -837,23 +858,23 @@ fn check_payment(env: &Env, p: &Proof, spec: &ProviderSpec, context: &[u8], paye
     let ctx = copy(&env, &p.context, &mut buf);
     let eq = |a: &[u8], b: &Bytes| Bytes::from_slice(&env, a) == *b;
 
-    if !eq(field(&env, ctx, &Bytes::from_slice(&env, b"providerHash")), &spec.provider_hash) {
+    if !eq(field(&env, ctx, b"providerHash"), &spec.provider_hash) {
         panic_with_error!(&env, Error::WrongProvider);
     }
-    if field(&env, ctx, &Bytes::from_slice(&env, b"contextMessage")) != context {
+    if field(&env, ctx, b"contextMessage") != context {
         panic_with_error!(&env, Error::WrongIntent);
     }
-    let payee = Bytes::from_slice(&env, field(&env, ctx, &spec.recipient_key));
+    let payee = Bytes::from_slice(&env, param(&env, ctx, &spec.recipient_key));
     if env.crypto().keccak256(&payee).to_bytes() != *payee_hash {
         panic_with_error!(&env, Error::WrongRecipient);
     }
     if !spec.currency_key.is_empty() {
-        let cur = field(&env, ctx, &spec.currency_key);
+        let cur = param(&env, ctx, &spec.currency_key);
         if Symbol::new(&env, core::str::from_utf8(cur).unwrap_or("")) != *currency {
             panic_with_error!(&env, Error::WrongCurrency);
         }
     }
-    let paid = proof::parse_decimal(field(&env, ctx, &spec.amount_key), spec.fiat_decimals)
+    let paid = proof::parse_decimal(param(&env, ctx, &spec.amount_key), spec.fiat_decimals)
         .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField));
     if paid < fiat_due {
         panic_with_error!(&env, Error::AmountTooLow);
@@ -862,16 +883,22 @@ fn check_payment(env: &Env, p: &Proof, spec: &ProviderSpec, context: &[u8], paye
     let paid_at = if spec.time_key.is_empty() {
         p.timestamp_s as u64
     } else {
-        let t = proof::parse_decimal(field(&env, ctx, &spec.time_key), 0)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::MissingField)) as u64;
-        if t > 100_000_000_000 { t / 1000 } else { t }
+        // unix seconds or milliseconds, or an ISO-8601 UTC time ("2026-12-20T06:25:14.000Z")
+        let raw = param(&env, ctx, &spec.time_key);
+        match proof::parse_decimal(raw, 0) {
+            Some(t) if t > 100_000_000_000 => t as u64 / 1000,
+            Some(t) => t as u64,
+            None => proof::parse_iso8601(raw).unwrap_or_else(|| panic_with_error!(&env, Error::MissingField)),
+        }
     };
     if paid_at + 300 < created {
         panic_with_error!(&env, Error::PaymentBeforeIntent);
     }
     // one off-chain payment can settle one intent, ever
-    let pid = field(&env, ctx, &spec.payment_id_key);
-    let mut nb = spec.provider_hash.clone();
+    // keyed by the payee, not the provider version: re-registering a rail under a new
+    // provider hash must not let the same transfer settle a second time
+    let pid = param(&env, ctx, &spec.payment_id_key);
+    let mut nb = Bytes::from_array(&env, &payee_hash.to_array());
     nb.push_back(b'|');
     nb.extend_from_slice(pid);
     let nullifier: BytesN<32> = env.crypto().keccak256(&nb).to_bytes();
@@ -1151,6 +1178,11 @@ impl Ramp {
                 g.require_auth();
             }
         }
+        // limits and strikes belong to the recipient, so a stranger cannot spend theirs:
+        // the recipient signs too, unless the offer's gate (the anchor, after SEP-10) calls
+        if caller != recipient && o.gate.as_ref() != Some(&caller) {
+            recipient.require_auth();
+        }
         if amount <= 0 {
             panic_with_error!(&env, Error::BadAmount);
         }
@@ -1365,7 +1397,9 @@ impl Ramp {
             rep.lost += 1;
             save(&env, &rk, &rep);
             reward_coherence(&env, &v.buyer, &v.seller);
-            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"panel"), true);
+            // a panel ruling is not proof of payment: it does not raise the buyer's limit, so a
+            // captured panel cannot ratchet sock-puppet limits up
+            settle(&env, intent_id, &i, Bytes::from_slice(&env, b"panel"), false);
             if slash > 0 {
                 token::Client::new(&env, &c.usdc).transfer(&env.current_contract_address(), &i.recipient, &slash);
                 BondSlashed { intent_id, seller: o.seller, amount: slash }.publish(&env);
