@@ -1,22 +1,48 @@
-# Verifiable build: stellar.expert matches the deployed WASM hash against this release's attested
-# artifact and links the contract to its source. Tag v* to cut one, then deploy that WASM:
-#   WASM=titian_ramp.wasm scripts/deploy-testnet.sh
+# Verifiable build, following stellar-expert/soroban-build-workflow but with Stellar CLI 30
+# (soroban-sdk 30 needs it; the upstream workflow still pins CLI 28). Only first-party actions,
+# pinned by commit. Tag v* to cut a release, then deploy that exact WASM:
+#   WASM=titian-ramp_v<version>.wasm scripts/deploy-testnet.sh
+# stellar.expert then matches the deployed hash to this run's attested artifact.
 name: release
 on:
   push:
     tags: ["v*"]
 permissions:
-  id-token: write
-  contents: write
-  attestations: write
+  contents: read
 jobs:
   ramp:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # pinned: it can write releases
-    with:
-      release_name: ${{ github.ref_name }}
-      release_description: "Titian ramp contract, built and attested by GitHub Actions"
-      home_domain: "titian-six.vercel.app"
-      relative_path: "contracts/ramp"
-      package: "titian-ramp"
-    secrets:
-      release_token: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write      # build provenance
+      attestations: write
+      contents: write      # the GitHub release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: stellar/stellar-cli@91ab0ef30cfe5c01264433970f496d54fac70b7a # v30.1.0
+        with:
+          version: "30.1.0"
+      - name: Build
+        working-directory: contracts/ramp
+        run: |
+          rustup target add wasm32v1-none
+          stellar contract build --optimize --package titian-ramp --out-dir "$RUNNER_TEMP/out" \
+            --meta source_repo=github:${{ github.repository }} --meta home_domain=titian-six.vercel.app
+          VERSION=$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[] | select(.name=="titian-ramp") | .version')
+          WASM="titian-ramp_v${VERSION}.wasm"
+          cp "$RUNNER_TEMP"/out/*.wasm "$RUNNER_TEMP/$WASM"
+          echo "WASM=$WASM" >> "$GITHUB_ENV"
+          echo "WASM_HASH=$(sha256sum "$RUNNER_TEMP/$WASM" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" "$RUNNER_TEMP/$WASM" --title "${{ github.ref_name }}" --notes "Titian ramp contract. sha256 $WASM_HASH"
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ runner.temp }}/${{ env.WASM }}
+      - name: Tell stellar.expert
+        run: |
+          jq -n --arg repository "${{ github.server_url }}/${{ github.repository }}" --arg commitHash "${{ github.sha }}" \
+            --arg jobId "${{ github.job }}" --arg runId "${{ github.run_id }}" --arg contractHash "$WASM_HASH" \
+            --arg relativePath contracts/ramp --arg packageName titian-ramp '$ARGS.named' |
+          curl -sS -X POST https://api.stellar.expert/explorer/public/contract-validation/match \
+            -H "Content-Type: application/json" -d @- --max-time 15 || true
