@@ -31,13 +31,14 @@ normal SEP-24 anchor. The money behind it comes from people instead of a license
    press **Try the real PayPal proof**.
 6. `cargo test` in `contracts/ramp` (46 tests) verifies three real Reclaim proofs. Two of them were made on 2026-12-20
    against Reclaim's public attestor, and one of those is a PayPal payment.
-7. **A real rail, end to end:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #0 was paid with a real
-   2.00 USD sandbox payment (`4TM81495GT504034U`). Reclaim's public attestor proved it, and the contract checked the
-   proof and released the USDC in tx
-   [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d)
-   (on the previous deployment, `CBCGNFGH…`; the current contract's `fulfill` is the same code, and the test
-   `verifies_a_real_paypal_sandbox_payment_proof` replays that claim against it).
-   The signed claim is in [`docs/paypal-proof-0.json`](docs/paypal-proof-0.json).
+7. **A real rail, end to end, on the current contract:** offer #2 sells USDC for PayPal (sandbox) dollars. Order #7
+   was paid with a real 2.00 USD sandbox payment (`6KU7280522920972N`). Reclaim's public attestor proved it, the proof
+   went through the site's public relay (`/api/reclaim/callback`, which holds no say over the result), and the
+   contract checked it and released the USDC in tx
+   [`d9bcbe70…`](https://stellar.expert/explorer/testnet/tx/d9bcbe708d936bbb2d9f30a881b36ddebbb72a3cf4d058a054881d174937014a).
+   A signed claim for that payment is in [`docs/paypal-proof-7.json`](docs/paypal-proof-7.json); `/verify` checks it
+   in the browser. (The first PayPal order, #0 on the previous deployment, settled in
+   [`97f4e674…`](https://stellar.expert/explorer/testnet/tx/97f4e674899856cb5083e8c747f4347c6b4b8a538dc5e5d10837c69f1935343d).)
 
 ## The problem
 
