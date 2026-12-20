@@ -504,7 +504,12 @@ environment. Gaian's direct bank transfer payouts are production-only, so QR cod
 - **Simulated: the bank, on the demo rail.** On testnet, the "Titian Demo Bank" rail is signed by a test attestor
   key that the app server holds. That key signs claims in exactly the format Reclaim attestors use (via the Reclaim
   js-sdk's own `createSignDataForClaim`), so the contract runs the same verification path. The contract trusts this
-  key **only** for the `demo` rail, so it can never sign for a real payment rail.
+  key **only** for the `demo` rail, so it can never sign for a real payment rail. The flip side, stated plainly: on the
+  demo rail anyone can produce a "proof" (`/api/prove-demo` signs one for any open demo order, which is what makes
+  judge mode one click), so any USDC listed on that rail, including testnet withdrawals the anchor lists for test
+  wallets, can be taken by any tester. That is acceptable only because the rail is testnet-only and its fiat is
+  imaginary. Demo fills still raise a buyer's on-chain limit, so on a real rail the anchor holds every buyer to the
+  base limit until the contract counts fills per rail (v1.5).
 - **Real: the PayPal (sandbox) rail.** The payments are real PayPal transactions in PayPal's sandbox, which uses test
   money and no KYC. The attestor is Reclaim's public one (`0x2448…9072`), and the contract verifies its signature and
   every field of the claim.
@@ -594,6 +599,16 @@ Moved to [`docs/lessons.md`](docs/lessons.md) to keep this README short.
 ## Roadmap
 
 ### Left out on purpose, and why
+
+- **Findings from the last QA pass we did not close before the deadline** (all testnet, none moves real money):
+  reserving is free, so many fresh accounts could lock the order book for an hour (rate limits per IP and per new
+  account slow it; a buyer deposit needs the buyer's own signature, see below); wallet links carry the session token
+  in the URL as SEP-24 does (Referrer-Policy keeps it out of Referer headers); Fystack webhooks are de-duplicated by
+  idempotency key but not by timestamp, so a captured KYT event could be replayed (it moves no money: settlement
+  re-checks the payment on the ledger). Fixed the same evening: cash-out history needs the account's session, a
+  stranger's dust payment cannot block memo settlement, late SEP-31 payments are still found, partner-built
+  transactions (Gaian, Trustless Work) are checked before the anchor key signs them, and real-rail orders are capped
+  at the base limit.
 
 - **Buyer deposits on the demo offers.** v1.4 supports them, but every order on the site is reserved by the anchor
   for the buyer (it screens buyers and pays their fees), and a deposit has to come from the buyer's own signature. The
